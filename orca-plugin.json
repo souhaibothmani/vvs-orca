@@ -1,0 +1,42 @@
+{
+  "manifestVersion": 2,
+  "id": "vvs-orca",
+  "name": "VVS",
+  "version": "0.1.0",
+  "description": "VVS Sales in the Orca sidebar, read-only: today's calls with the lead sheet, the team against its monthly goals, and the month's money.",
+  "engines": {
+    "orca": ">=1.4.274"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "vvs-orca",
+        "title": "VVS",
+        "icon": {
+          "path": "M 1 2.38 L 3.75 2.38 L 7.88 10.63 L 12 2.38 L 23 2.38 L 20.25 8.91 L 17.5 8.91 L 19.22 5.13 L 13.38 5.13 L 7.88 16.13 Z M 13.72 10.63 L 19.22 10.63 L 14.06 21.63 L 10.63 21.63 L 9.59 18.88 L 10.63 16.47 L 12.52 18.88 L 15.78 13.03 L 12.69 13.03 Z",
+          "viewBox": "0 0 24 24",
+          "mode": "fill"
+        },
+        "entry": "panel/index.html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "today",
+        "text": "",
+        "tooltip": "VVS: le call di oggi"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "secrets:own"
+    }
+  ]
+}
