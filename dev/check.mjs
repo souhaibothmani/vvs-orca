@@ -200,6 +200,52 @@ await page.locator('.chart-svg .hit').nth(2).click()
 await page.waitForTimeout(200)
 const picked = (await calls('money.get')).at(-1).view
 ok(/^\d{4}-\d\d$/.test(picked) && picked < (await page.evaluate(() => new Date().toISOString().slice(0, 7))), 'a click on a month chooses it: ' + picked)
+// The chart at its real width, at three panel widths, with the tooltip open.
+for (const w of [360, 800, 1240]) {
+  await page.setViewportSize({ width: w, height: 900 })
+  await page.evaluate((x) => (document.getElementById('root').style.width = x + 'px'), w)
+  await page.waitForTimeout(250)
+  const m = await page.evaluate(() => {
+    const plot = document.querySelector('.chart-plot')
+    const svg = plot.querySelector('svg')
+    const sec = document.querySelector('[aria-label="Soldi"]')
+    const cs = getComputedStyle(sec)
+    const inner = sec.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+    return { card: document.querySelector('.chart').getBoundingClientRect().width, inner, svgW: svg.getBoundingClientRect().width, plotW: plot.clientWidth, font: getComputedStyle(svg.querySelector('.tick')).fontSize, tickH: svg.querySelector('.tick').getBoundingClientRect().height }
+  })
+  ok(Math.abs(m.card - m.inner) < 1, `${w}px: the chart card fills the section (${m.card} of ${m.inner})`)
+  ok(Math.abs(m.svgW - m.plotW) < 1, `${w}px: the drawing is as wide as its box (${m.svgW})`)
+  ok(m.font === '11px' && m.tickH < 16, `${w}px: axis text keeps its size (${m.font}, ${m.tickH}px high)`)
+  await page.locator('.chart').scrollIntoViewIfNeeded()
+  await page.locator('#home').evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await page.locator('.chart-svg .hit').nth(4).hover()
+  await page.waitForSelector('.tip')
+  const t = await page.evaluate(() => {
+    const p = document.querySelector('.chart-plot').getBoundingClientRect()
+    const r = document.querySelector('.tip').getBoundingClientRect()
+    const col = document.querySelectorAll('.chart-svg .hit')[4].getBoundingClientRect()
+    return { inside: r.left >= p.left - 0.5 && r.right <= p.right + 0.5, besides: r.right <= col.left + 0.5 || r.left >= col.right - 0.5 }
+  })
+  ok(t.inside && t.besides, `${w}px: the tip sits inside the chart, beside its month`)
+  await snap(`09-money-chart-${w}`)
+}
+// A resize redraws: the tip closes and the drawing follows the new width.
+await page.setViewportSize({ width: 700, height: 900 })
+await page.evaluate(() => (document.getElementById('root').style.width = '700px'))
+await page.waitForTimeout(300)
+ok((await page.locator('.tip').count()) === 0, 'a resize closes the tip')
+ok(await page.evaluate(() => Math.abs(document.querySelector('.chart-plot svg').getBoundingClientRect().width - document.querySelector('.chart-plot').clientWidth) < 1), 'the drawing follows a resize')
+await page.locator('.chart-svg .hit').nth(1).focus()
+ok((await page.locator('.tip').count()) === 1, 'keyboard focus still shows the tip after a resize')
+// A resize while a month has the focus: the month keeps it, with its tip.
+await page.setViewportSize({ width: 900, height: 900 })
+await page.evaluate(() => (document.getElementById('root').style.width = '900px'))
+await page.waitForTimeout(300)
+ok(await page.evaluate(() => document.activeElement === document.querySelectorAll('.chart-svg .hit')[1]), 'the focused month keeps the focus across a redraw')
+ok((await page.locator('.tip').count()) === 1, 'and its tip')
+await page.setViewportSize({ width: 360, height: 900 })
+await page.evaluate(() => (document.getElementById('root').style.width = ''))
+await page.waitForTimeout(300)
 await page.click('[aria-label="Mese successivo"]')
 await page.waitForTimeout(150)
 await page.click('[aria-label="Mese precedente"]')

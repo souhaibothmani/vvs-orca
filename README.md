@@ -23,7 +23,8 @@ only reads. It never changes anything in Sales.
   calendar in Sales (Sales has no page per lead).
 - **Team**: **Settimana** (Monday to Sunday, Italian time) or **Mese**, with `‹ ›` for the period
   (kept across panel switches).
-  - A table (it stops at 720px in a wide panel). Columns: **Fiss** appointments set, **Demo**
+  - A table. In a wide panel it stops at 720px: stretched to the full width the numbers would
+    sit far from the names, and the eye loses the row. Columns: **Fiss** appointments set, **Demo**
     held, **Chiu** closes (renewals included), **Show** show-up (discoveries for setters, demos
     for the others), **%Chiu** close rate (demos won / demos held), **Voto** average Fathom
     score /100. Hover a header for its meaning; an empty value is a dash.
@@ -43,11 +44,12 @@ only reads. It never changes anything in Sales.
   - **Fatturato a fine mese**: every installment due in the month, paid or not (`fatturato` of
     the Contabilità page, its "Da fatturare"; it equals `incassato` + `daIncassare`). Month view
     only.
-  - **Andamento della cassa** (at most 560px wide in a wide panel), the last 6 months ending at the chosen month (at this month in
-    Totale), as the chart of the Statistiche page: per month a green bar of what came in with
-    the part still due dotted on top, acquisition cost (ads + commissions, pink), software
-    (purple), netto (collected minus both, amber). Hover or focus a month for its numbers; click
-    it to choose that month.
+  - **Andamento della cassa** (the whole width of the section, drawn at its real size so the
+    text keeps its size; redrawn when the panel is resized), the last 6 months ending at the
+    chosen month (at this month in Totale), as the chart of the Statistiche page: per month a
+    green bar of what came in with the part still due dotted on top, acquisition cost (ads +
+    commissions, pink), software (purple), netto (collected minus both, amber). Hover or focus a
+    month for its numbers; click it to choose that month.
   - **Apri Statistiche** opens the page in Sales.
 - **Status bar**: `N call oggi`, the counts per type on hover. Orca gives a plugin no way to open
   its panel from a status bar item, so a click does nothing.

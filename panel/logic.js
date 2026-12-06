@@ -507,6 +507,22 @@ export function chartScale(rows) {
   return { top, bottom, ticks }
 }
 
+/**
+ * The chart's layout at a real width in pixels: the text keeps its size, the columns, bars and
+ * gaps grow with the width, and the height grows a little with it (220 to 300).
+ */
+export function chartGeometry(W, n = CHART_MONTHS) {
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
+  const left = 40
+  const right = 6
+  const H = Math.round(clamp(220 + (W - 360) * 0.08, 220, 300))
+  const groupW = (W - left - right) / n
+  const gap = clamp(groupW * 0.03, 1, 4)
+  // At least 4px wide, but never wider than the column has room for.
+  const barW = Math.min(clamp((groupW * 0.72 - 3 * gap) / 4, 4, 36), (groupW * 0.9 - 3 * gap) / 4)
+  return { H, left, right, plotTop: 10, plotBottom: H - 24, groupW, barW, gap }
+}
+
 /** Axis labels: "0", "500", "12k", "1,5k", "-2k". */
 export function shortEuro(v) {
   const a = Math.abs(v)

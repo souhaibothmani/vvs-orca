@@ -9,6 +9,7 @@ import {
   avgScore,
   callState,
   cashWindow,
+  chartGeometry,
   chartScale,
   chosenDay,
   closeRate,
@@ -323,6 +324,26 @@ test('cash chart: six months ending at the chosen one, gaps as zero, a round sca
   assert.deepEqual(chartScale([{ collected: 0, scheduled: 0, acquisition: 0, software: 0, netto: 0 }]).ticks, [0, 1000])
   assert.deepEqual([shortEuro(0), shortEuro(500), shortEuro(1500), shortEuro(-2000), shortEuro(30000)], ['0', '500', '1,5k', '-2k', '30k'])
   assert.deepEqual([monthTick('2026-07', 0), monthTick('2026-08', 1), monthTick('2027-01', 5)], ['lug 26', 'ago', 'gen 27'])
+})
+
+test('chart layout at a real width: bars grow, the height a little, within limits', () => {
+  const narrow = chartGeometry(332)
+  const wide = chartGeometry(1200)
+  assert.equal(narrow.H, 220)
+  assert.equal(wide.H, 287)
+  assert.equal(chartGeometry(3000).H, 300)
+  assert.ok(wide.barW > narrow.barW && wide.groupW > narrow.groupW)
+  assert.equal(chartGeometry(5000).barW, 36)
+  for (const g of [narrow, wide]) {
+    // Four bars and their gaps fit in a month's column, with room on the sides.
+    assert.ok(g.barW * 4 + g.gap * 3 < g.groupW)
+    assert.equal(g.plotBottom, g.H - 24)
+  }
+  // A narrow plot: the bars still fit in their column.
+  const tight = chartGeometry(220)
+  assert.ok(tight.barW * 4 + tight.gap * 3 <= tight.groupW)
+  // Six columns from the axis to the right edge.
+  assert.equal(narrow.left + narrow.groupW * 6 + narrow.right, 332)
 })
 
 test('lead sheet pills and the previous call line', () => {

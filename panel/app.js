@@ -280,6 +280,7 @@ let rendered = false
 
 function render() {
   chartHover = null
+  chart = null
   const homeScroll = root.querySelector('#home')?.scrollTop ?? kept('scroll') ?? 0
   const detailScroll = root.querySelector('#dbody')?.scrollTop ?? 0
   const sameLead = root.querySelector('.detail.on')?.dataset.id === openCall()?.id
@@ -297,6 +298,8 @@ function render() {
   // A sheet opened now slides in; one already open stays where it is.
   if (open && !sameLead && rendered) detail.classList.add('enter')
   root.append(h('div', { class: 'device' }, homeScreen(), detail))
+  // Before the scroll is put back: the chart's height is part of the page.
+  watchChart()
   rendered = true
   const home = root.querySelector('#home')
   if (home) home.scrollTop = homeScroll
@@ -703,43 +706,78 @@ function cashChart(end, total) {
     return box
   }
   const rows = L.cashWindow(S.cash.months, end)
+  // Drawn after the screen is in place, at the width it really has (drawChart), and again on resize.
+  const plot = h('div', { class: 'chart-plot' })
+  chart = { plot, box, rows, end, total, drawn: 0 }
+  box.append(plot)
+  box.append(
+    h(
+      'div',
+      { class: 'legend' },
+      L.SERIES.map((x) => h('span', null, h('i', { class: `sw-${x.key}` }), x.label))
+    )
+  )
+  return box
+}
+
+/** The chart on screen now: drawChart draws it at the plot's real width. */
+let chart = null
+let resizeTimer = null
+const resizer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+  // Debounced: a panel being dragged wider redraws once it stops.
+  clearTimeout(resizeTimer)
+  resizeTimer = setTimeout(() => drawChart(), 80)
+}) : null
+
+/** Watches the plot of the screen just drawn (a render makes a new one). */
+function watchChart() {
+  resizer?.disconnect()
+  if (chart?.plot.isConnected) {
+    drawChart()
+    resizer?.observe(chart.plot)
+  }
+}
+
+/**
+ * The SVG at its real size in pixels (no viewBox scaling): the text keeps its size, the bars and
+ * the gaps grow with the width.
+ */
+function drawChart() {
+  if (!chart?.plot.isConnected) return
+  const W = Math.floor(chart.plot.clientWidth)
+  if (W < 210 || W === chart.drawn) return
+  chart.drawn = W
+  const { rows, end, total, box, plot } = chart
   const { top, bottom, ticks } = L.chartScale(rows)
-  const W = 332
-  const H = 168
-  const left = 34
-  const right = 4
-  const plotTop = 8
-  const plotBottom = H - 20
+  const { H, left, right, plotTop, plotBottom, groupW, barW, gap } = L.chartGeometry(W, rows.length)
   const y = (v) => plotTop + ((top - v) / (top - bottom)) * (plotBottom - plotTop)
-  const groupW = (W - left - right) / rows.length
-  const barW = Math.min(9, (groupW - 8) / 4)
-  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart-svg', role: 'group', 'aria-label': 'Andamento della cassa negli ultimi 6 mesi' })
+  const svg = svgEl('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'chart-svg', role: 'group', 'aria-label': 'Andamento della cassa negli ultimi 6 mesi' })
   svg.append(
-    svgEl('defs', null, svgEl('pattern', { id: 'due', width: 4, height: 4, patternUnits: 'userSpaceOnUse' }, svgEl('rect', { width: 4, height: 4, class: 'due-bg' }), svgEl('circle', { cx: 2, cy: 2, r: 0.9, class: 'due-dot' })))
+    svgEl('defs', null, svgEl('pattern', { id: 'due', width: 5, height: 5, patternUnits: 'userSpaceOnUse' }, svgEl('rect', { width: 5, height: 5, class: 'due-bg' }), svgEl('circle', { cx: 2.5, cy: 2.5, r: 1.1, class: 'due-dot' })))
   )
   for (const t of ticks) {
     svg.append(svgEl('line', { x1: left, x2: W - right, y1: y(t), y2: y(t), class: t === 0 ? 'axis zero' : 'axis' }))
-    svg.append(svgEl('text', { x: left - 4, y: y(t) + 3, class: 'tick', 'text-anchor': 'end' }, L.shortEuro(t)))
+    svg.append(svgEl('text', { x: left - 6, y: y(t) + 4, class: 'tick', 'text-anchor': 'end' }, L.shortEuro(t)))
   }
   const bar = (x, from, to, cls) => {
     const a = y(Math.max(from, to))
     const b = y(Math.min(from, to))
-    return svgEl('rect', { x, y: a, width: barW, height: Math.max(b - a, to === from ? 0 : 0.8), class: cls, rx: 1 })
+    return svgEl('rect', { x, y: a, width: barW, height: Math.max(b - a, to === from ? 0 : 1), class: cls, rx: Math.min(3, barW / 4) })
   }
   rows.forEach((r, i) => {
     const g0 = left + i * groupW
-    const x0 = g0 + (groupW - barW * 4 - 3) / 2
+    const x0 = g0 + (groupW - barW * 4 - gap * 3) / 2
     const on = !total && r.month === end
-    const g = svgEl('g', { class: 'month' + (on ? ' on' : '') + (total ? ' all' : '') })
-    g.append(bar(x0, 0, r.collected, 'b-in'))
-    if (r.scheduled > 0) g.append(bar(x0, r.collected, r.collected + r.scheduled, 'b-due'))
-    g.append(bar(x0 + barW + 1, 0, r.acquisition, 'b-acq'))
-    g.append(bar(x0 + 2 * (barW + 1), 0, r.software, 'b-sw'))
-    g.append(bar(x0 + 3 * (barW + 1), 0, r.netto, 'b-net'))
-    g.append(svgEl('text', { x: g0 + groupW / 2, y: H - 6, class: 'tick' + (on ? ' on' : ''), 'text-anchor': 'middle' }, L.monthTick(r.month, i)))
+    const grp = svgEl('g', { class: 'month' + (on ? ' on' : '') + (total ? ' all' : '') })
+    grp.append(bar(x0, 0, r.collected, 'b-in'))
+    if (r.scheduled > 0) grp.append(bar(x0, r.collected, r.collected + r.scheduled, 'b-due'))
+    grp.append(bar(x0 + barW + gap, 0, r.acquisition, 'b-acq'))
+    grp.append(bar(x0 + 2 * (barW + gap), 0, r.software, 'b-sw'))
+    grp.append(bar(x0 + 3 * (barW + gap), 0, r.netto, 'b-net'))
+    grp.append(svgEl('text', { x: g0 + groupW / 2, y: H - 7, class: 'tick' + (on ? ' on' : ''), 'text-anchor': 'middle' }, L.monthTick(r.month, i)))
     // The whole column answers the pointer and the keyboard.
     const hit = svgEl('rect', { x: g0, y: plotTop, width: groupW, height: H - plotTop, class: 'hit', tabindex: 0, role: 'button', 'aria-label': `${L.monthLabel(r.month)}: ${tipText(r)}` })
-    const col = { from: g0 / W, to: (g0 + groupW) / W }
+    const col = { from: g0, to: g0 + groupW, width: W }
     hit.addEventListener('mouseenter', () => showTip(box, r, col))
     hit.addEventListener('focus', () => showTip(box, r, col))
     hit.addEventListener('mouseleave', () => hideTip(box))
@@ -757,18 +795,14 @@ function cashChart(end, total) {
         choose()
       }
     })
-    g.append(hit)
-    svg.append(g)
+    grp.append(hit)
+    svg.append(grp)
   })
-  box.append(h('div', { class: 'chart-plot' }, svg))
-  box.append(
-    h(
-      'div',
-      { class: 'legend' },
-      L.SERIES.map((x) => h('span', null, h('i', { class: `sw-${x.key}` }), x.label))
-    )
-  )
-  return box
+  // A tip open before the redraw would point at the old columns; a focused month keeps its focus.
+  const focused = [...plot.querySelectorAll('.hit')].indexOf(document.activeElement)
+  hideTip(box)
+  plot.replaceChildren(svg)
+  if (focused >= 0) svg.querySelectorAll('.hit')[focused]?.focus()
 }
 
 const tipText = (r) => L.SERIES.map((x) => `${x.label} ${L.euro(r[x.key])}`).join(', ')
@@ -783,9 +817,11 @@ function showTip(box, r, col) {
     h('b', null, L.monthLabel(r.month)),
     L.SERIES.map((sr) => h('div', { class: 'tip-row' }, h('i', { class: `sw-${sr.key}` }), h('span', null, sr.label), h('span', { class: 'tip-v' }, L.euro(r[sr.key]))))
   )
-  // As shares of the drawing's width, so it follows the chart when the panel is resized.
-  if (col.from + col.to > 1) tip.style.left = `max(0px, calc(${(col.from * 100).toFixed(2)}% - 172px))`
-  else tip.style.left = `min(calc(100% - 170px), calc(${(col.to * 100).toFixed(2)}% + 2px))`
+  // In pixels of the drawing (drawn at its real width; a resize redraws and closes the tip).
+  // On the side with more room; where neither has enough it may cover the column (it lets clicks through).
+  const TIP = 170
+  const x = col.from > col.width - col.to ? col.from - TIP - 2 : col.to + 2
+  tip.style.left = `${Math.max(0, Math.min(col.width - TIP, x))}px`
   box.querySelector('.chart-plot')?.append(tip)
 }
 
