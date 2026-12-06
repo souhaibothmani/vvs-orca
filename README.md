@@ -76,7 +76,7 @@ others are mostly ad-hoc meetings.
 
 ## Install
 
-The repo is private: Orca installs it with your GitHub access.
+It only works with a Sales account: every request needs your login.
 
 ```sh
 orca plugin install https://github.com/souhaibothmani/vvs-orca
