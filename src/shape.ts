@@ -1,7 +1,7 @@
 // From what the Sales API answers to what the panel shows: only the fields it draws, so the
 // worker never hands the panel (or its storage) more personal data than the screen needs.
 // Pure functions, tested in test/shape.test.mjs.
-import type { Appointment, Call, CallType, Counts, Evaluation, Lead, Member, Money, Note, PrevCall, Team, Today } from './protocol'
+import type { Appointment, Call, Cash, CashMonth, CallType, Counts, Evaluation, Lead, Member, Money, Note, Period, PrevCall, Stats, Team, Today } from './protocol'
 
 /** Sales works in Italian time: "today", the call times and the dates without an offset. */
 export const ZONE = 'Europe/Rome'
@@ -287,53 +287,127 @@ export function toLead(detail: unknown, meetings: unknown, input: { contactId: s
   }
 }
 
+// ---------- periods ----------
+
+const DAY_MS = 86_400_000
+const dayNum = (day: string) => Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10)) / DAY_MS
+const numDay = (n: number) => new Date(n * DAY_MS).toISOString().slice(0, 10)
+
+export function isDay(v: unknown): v is string {
+  return typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) && numDay(dayNum(v)) === v
+}
+
+export const addDays = (day: string, n: number) => numDay(dayNum(day) + n)
+
+/** The week (Monday to Sunday) or the month that holds a day. */
+export function periodOf(kind: 'week' | 'month', day: string): Period {
+  if (kind === 'month') {
+    const [y, m] = day.split('-').map(Number)
+    return { kind, from: `${day.slice(0, 7)}-01`, to: numDay(Date.UTC(y, m, 0) / DAY_MS) }
+  }
+  const monday = dayNum(day) - ((new Date(dayNum(day) * DAY_MS).getUTCDay() + 6) % 7)
+  return { kind, from: numDay(monday), to: numDay(monday + 6) }
+}
+
 // ---------- the team ----------
 
 const GOAL_KEYS = ['calls', 'apptsSet', 'apptsShown', 'discos', 'demos', 'closes', 'revenue']
 
+
+function statsOf(t: Record<string, unknown>, apptsSet: number): Stats {
+  return {
+    calls: int(t.calls),
+    apptsSet,
+    demosHeld: int(t.demosHeld),
+    demoNoShows: int(t.demoNoShows),
+    discosHeld: int(t.discosHeld),
+    discoNoShows: int(t.discoNoShows),
+    closes: int(t.won),
+    demosWon: int(t.demosWon),
+    scored: 0,
+    scoreSum: 0
+  }
+}
+
 /**
- * GET /api/admin/kpi/monthly-goals (goal and actual per person) and GET /api/admin/kpi/team (the
- * show-up numbers, the team's totals and the monthly targets). Names only, no e-mail addresses.
+ * The Fathom scores of the period, per person who recorded the call. Only calls linked to a deal
+ * count (sales calls): the others are mostly ad-hoc meetings. Sales stores the start in UTC.
  */
-export function toTeam(goals: unknown, team: unknown, month: string, now: number): Team {
-  const byId = new Map<number, Record<string, unknown>>()
-  for (const m of arr(obj(team).members)) {
-    const id = num(obj(m).userId)
-    if (id !== null) byId.set(id, obj(m))
+export function scoresOf(meetings: unknown, period: Period): { byUser: Map<number, { scored: number; scoreSum: number }>; scored: number; scoreSum: number } {
+  const byUser = new Map<number, { scored: number; scoreSum: number }>()
+  let scored = 0
+  let scoreSum = 0
+  for (const raw of arr(meetings)) {
+    const m = obj(raw)
+    const score = num(m.score)
+    const at = toMsUtc(m.scheduledStartTime)
+    if (score === null || at === null || num(m.dealId) === null) continue
+    const day = romeDay(at)
+    if (day < period.from || day > period.to) continue
+    scored++
+    scoreSum += score
+    const user = num(m.userId)
+    if (user === null) continue
+    const u = byUser.get(user) ?? { scored: 0, scoreSum: 0 }
+    u.scored++
+    u.scoreSum += score
+    byUser.set(user, u)
+  }
+  return { byUser, scored, scoreSum }
+}
+
+/**
+ * GET /api/admin/kpi/team?from&to (each person's numbers, the team's totals and targets), the
+ * Fathom meetings of the period (scores), and in the month view GET /api/admin/kpi/monthly-goals
+ * (goal and actual per person). Names only, no e-mail addresses.
+ */
+export function toTeam(team: unknown, meetings: unknown, goals: unknown | null, period: Period, now: number, scoresError: string | null = null): Team {
+  const scores = scoresOf(meetings, period)
+  const goalsById = new Map<number, Record<string, unknown>>()
+  for (const g of arr(obj(goals).members)) {
+    const id = num(obj(g).userId)
+    if (id !== null) goalsById.set(id, obj(g))
   }
   const members: Member[] = []
-  for (const raw of arr(obj(goals).members)) {
-    const m = obj(raw)
-    const userId = num(m.userId)
+  for (const raw of arr(obj(team).members)) {
+    const t = obj(raw)
+    const userId = num(t.userId)
     if (userId === null) continue
-    const t = byId.get(userId) ?? {}
-    const goal: Record<string, number | null> = {}
-    const actual: Record<string, number> = {}
-    for (const k of GOAL_KEYS) {
-      const g = num(obj(m.goal)[k])
-      goal[k] = g !== null && g > 0 ? g : null
-      actual[k] = num(obj(m.actual)[k]) ?? 0
+    const g = goalsById.get(userId)
+    let goal: Member['goal'] = null
+    let actual: Member['actual'] = null
+    if (g) {
+      goal = {}
+      actual = {}
+      for (const k of GOAL_KEYS) {
+        const v = num(obj(g.goal)[k])
+        goal[k] = v !== null && v > 0 ? v : null
+        actual[k] = num(obj(g.actual)[k]) ?? 0
+      }
     }
+    const s = scores.byUser.get(userId)
     members.push({
       userId,
-      name: str(m.name) ?? str(t.name) ?? `#${userId}`,
-      role: str(m.salesRole) ?? str(t.salesRole) ?? '',
+      name: str(t.name) ?? str(g?.name) ?? `#${userId}`,
+      role: str(t.salesRole) ?? str(g?.salesRole) ?? '',
+      ...statsOf(t, int(t.apptsSet)),
+      scored: s?.scored ?? 0,
+      scoreSum: s?.scoreSum ?? 0,
       goal,
-      actual,
-      demosHeld: int(t.demosHeld),
-      demoNoShows: int(t.demoNoShows),
-      discosHeld: int(t.discosHeld),
-      discoNoShows: int(t.discoNoShows)
+      actual
     })
   }
   const totals = obj(obj(team).totals)
   const targets = obj(obj(team).targets)
-  const hasTotals = Object.keys(totals).length > 0
+  // The team's average over the people in the table only, so a row is compared with its own rows.
+  const scored = members.reduce((n, m) => n + m.scored, 0)
+  const scoreSum = members.reduce((n, m) => n + m.scoreSum, 0)
   return {
-    month,
+    period,
     members,
-    totals: hasTotals ? { closes: int(totals.won), apptsSet: num(totals.apptsSetTotal) ?? int(totals.apptsSet) } : null,
-    targets: Object.keys(targets).length ? { closes: num(targets.closes), apptsSet: num(targets.apptsSet) } : null,
+    totals: Object.keys(totals).length ? { ...statsOf(totals, num(totals.apptsSetTotal) ?? int(totals.apptsSet)), scored, scoreSum } : null,
+    targets: period.kind === 'month' && Object.keys(targets).length ? { closes: num(targets.closes), apptsSet: num(targets.apptsSet) } : null,
+    scoresError,
     loadedAt: now
   }
 }
@@ -364,8 +438,6 @@ export function toMoney(raw: unknown, view: string, now: number): Money {
       }
     mrr = { incassato: round2(mrr.incassato), daIncassare: round2(mrr.daIncassare) }
   }
-  const cassa = obj(c.cassa)
-  const costi = obj(c.costi)
   const total = view === 'totale'
   return {
     view,
@@ -379,11 +451,34 @@ export function toMoney(raw: unknown, view: string, now: number): Money {
     recuperato: total ? null : num(c.recuperato),
     daIncassare: num(c.daIncassare),
     mrr,
-    netto: num(c.netto),
-    quoteSoci: num(costi.quoteSoci),
-    cassa: Object.keys(cassa).length ? { residuoOggi: num(cassa.residuoOggi), residuoAPagamentiFatti: num(cassa.residuoAPagamentiFatti) } : null,
     loadedAt: now
   }
+}
+
+/**
+ * GET /api/admin/kpi/statistiche -> its month-by-month cash flow only (the same for any range).
+ * As the Statistiche chart: acquisition = ads + commissions, netto = collected - acquisition -
+ * software. The rest of the answer (funnel, renewals with client names) is dropped.
+ */
+export function toCash(raw: unknown, now: number): Cash {
+  const months: CashMonth[] = []
+  for (const item of arr(obj(obj(raw).cashFlow).months)) {
+    const m = obj(item)
+    const month = str(m.month)
+    if (!month || !/^\d{4}-\d\d$/.test(month)) continue
+    const collected = num(m.collected) ?? 0
+    const acquisition = (num(m.adsSpend) ?? 0) + (num(m.commissions) ?? 0)
+    const software = num(m.software) ?? 0
+    months.push({
+      month,
+      collected: Math.round(collected),
+      scheduled: Math.round(num(m.scheduled) ?? 0),
+      acquisition: Math.round(acquisition),
+      software: Math.round(software),
+      netto: Math.round(collected - acquisition - software)
+    })
+  }
+  return { months: months.sort((a, b) => a.month.localeCompare(b.month)), loadedAt: now }
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100

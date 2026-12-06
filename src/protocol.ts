@@ -45,26 +45,44 @@ export type Today = {
   loadedAt: number
 }
 
-/** One person of the team: their goal for the month (null = none set) and what they did. */
-export type Member = {
-  userId: number
-  name: string
-  role: 'SETTER' | 'CLOSER' | 'FULL_STACK' | string
-  goal: Record<string, number | null>
-  actual: Record<string, number>
+/** A week (Monday to Sunday) or a calendar month, as YYYY-MM-DD days in Italian time. */
+export type Period = { kind: 'week' | 'month'; from: string; to: string }
+
+/** What a person (or the whole team) did in the period. */
+export type Stats = {
+  /** Setter calls logged in the period. */
+  calls: number
+  apptsSet: number
   demosHeld: number
   demoNoShows: number
   discosHeld: number
   discoNoShows: number
+  /** Deals won in the period, renewals included (as the Sales team page counts them). */
+  closes: number
+  /** Demos of the period that were won: the close rate is demosWon / demosHeld. */
+  demosWon: number
+  /** Fathom-scored sales calls (linked to a deal) recorded in the period, and their scores summed. */
+  scored: number
+  scoreSum: number
+}
+
+export type Member = Stats & {
+  userId: number
+  name: string
+  role: 'SETTER' | 'CLOSER' | 'FULL_STACK' | string
+  /** Month view only: the goal for the month (a value per key, null = none) and what was done. */
+  goal: Record<string, number | null> | null
+  actual: Record<string, number> | null
 }
 
 export type Team = {
-  /** YYYY-MM */
-  month: string
+  period: Period
   members: Member[]
-  /** The team's totals and the monthly targets set in Sales (Impostazioni KPI). */
-  totals: { closes: number; apptsSet: number } | null
+  totals: Stats | null
+  /** The monthly targets set in Sales (month view only). */
   targets: { closes: number | null; apptsSet: number | null } | null
+  /** Why the Fathom scores could not be read (the rest still shows), else null. */
+  scoresError: string | null
   loadedAt: number
 }
 
@@ -74,17 +92,22 @@ export type Money = {
   firmato: number | null
   firmatiCount: number | null
   rinnovi: { count: number; value: number } | null
+  /** Every installment due in the month, paid or not (= incassato + daIncassare). */
   fatturato: number | null
+  /** The installments of the month already paid. */
   incassato: number | null
+  /** Money that came in during the month by transfer date, late ones included. */
   entratoNelMese: number | null
   recuperato: number | null
   daIncassare: number | null
   mrr: { incassato: number; daIncassare: number } | null
-  netto: number | null
-  quoteSoci: number | null
-  cassa: { residuoOggi: number | null; residuoAPagamentiFatti: number | null } | null
   loadedAt: number
 }
+
+/** One month of the cash chart, in euros. */
+export type CashMonth = { month: string; collected: number; scheduled: number; acquisition: number; software: number; netto: number }
+
+export type Cash = { months: CashMonth[]; loadedAt: number }
 
 export type Appointment = { type: string; at: number | null; calendarName: string | null; cancelled: boolean; noShow: boolean; active: boolean }
 
@@ -126,7 +149,7 @@ export type Lead = {
 
 export type Home = {
   auth: AuthStatus
+  /** Today, always (the status bar's day). */
   today: Today | null
-  team: Team | null
-  errors: { today?: string; team?: string }
+  error: string | null
 }

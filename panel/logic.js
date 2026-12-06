@@ -148,28 +148,94 @@ export function daysInMonth(ym) {
   return new Date(Date.UTC(y, m, 0)).getUTCDate()
 }
 
+// ---------- days and periods ----------
+
+const DAY_MS = 86_400_000
+const dayNum = (day) => Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10)) / DAY_MS
+const numDay = (n) => new Date(n * DAY_MS).toISOString().slice(0, 10)
+const WEEKDAYS_SHORT = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab']
+
+export const addDays = (day, n) => numDay(dayNum(day) + n)
+
+/** The section title of a day: "Oggi", "Ieri", "Domani", else "lun 8 dic". */
+export function dayLabel(day, today) {
+  if (day === today) return 'Oggi'
+  if (day === addDays(today, -1)) return 'Ieri'
+  if (day === addDays(today, 1)) return 'Domani'
+  const [y, m, d] = day.split('-').map(Number)
+  const year = y !== Number(today.slice(0, 4)) ? ` ${y}` : ''
+  return `${WEEKDAYS_SHORT[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d} ${MONTHS_SHORT[m - 1]}${year}`
+}
+
+/**
+ * The day chosen in "Oggi", kept with the calendar day it was chosen on: on a new day it is
+ * today again.
+ */
+export function chosenDay(kept, today) {
+  return kept && kept.on === today && typeof kept.day === 'string' ? kept.day : today
+}
+
+/** The week (Monday to Sunday) or the month that holds a day: { kind, from, to }. */
+export function periodOf(kind, day) {
+  if (kind === 'month') {
+    const [y, m] = day.split('-').map(Number)
+    return { kind, from: `${day.slice(0, 7)}-01`, to: numDay(Date.UTC(y, m, 0) / DAY_MS) }
+  }
+  const n = dayNum(day)
+  const monday = n - ((new Date(n * DAY_MS).getUTCDay() + 6) % 7)
+  return { kind, from: numDay(monday), to: numDay(monday + 6) }
+}
+
+/** The period before (-1) or after (+1). */
+export function shiftPeriod(period, by) {
+  if (period.kind === 'week') return periodOf('week', addDays(period.from, 7 * by))
+  return periodOf('month', `${shiftMonth(period.from.slice(0, 7), by)}-01`)
+}
+
+/** "dicembre 2026", or "dal 1 al 7 dic", "dal 29 dic al 4 gen". */
+export function periodLabel(period) {
+  if (period.kind === 'month') return monthLabel(period.from.slice(0, 7))
+  const [, fm, fd] = period.from.split('-').map(Number)
+  const [, tm, td] = period.to.split('-').map(Number)
+  return fm === tm ? `dal ${fd} al ${td} ${MONTHS_SHORT[tm - 1]}` : `dal ${fd} ${MONTHS_SHORT[fm - 1]} al ${td} ${MONTHS_SHORT[tm - 1]}`
+}
+
+/** How far into the period today is: { day, days, pace } (a past period is 1, a future one 0). */
+export function periodPace(period, today) {
+  const days = dayNum(period.to) - dayNum(period.from) + 1
+  if (today > period.to) return { day: days, days, pace: 1 }
+  if (today < period.from) return { day: 0, days, pace: 0 }
+  const day = dayNum(today) - dayNum(period.from) + 1
+  return { day, days, pace: day / days }
+}
+
 // ---------- the team ----------
 
 /**
- * Where a person stands against their goal for the month, at today's date:
- *   expected = goal × pace (pace = day of the month / days in the month)
- *   ratio    = done / expected
+ * Pace against a monthly goal (month view, only for people with a goal set in Sales):
+ *   expected = goal × pace (pace = day of the month / days in the month); ratio = done / expected.
  * ratio < BEHIND -> Sotto ritmo, < SLOW -> Lenta, <= AHEAD -> In linea, above -> Avanti.
- * While the expected number is still under 1 (the first days of a month) nobody is "Sotto
- * ritmo": at worst "Lenta", one call can still change it.
+ * While the expected number is still under 1, nobody is "Sotto ritmo": at worst "Lenta".
  */
 export const THRESHOLDS = { BEHIND: 0.6, SLOW: 0.9, AHEAD: 1.15 }
 export const LEVEL_NAME = { bad: 'Sotto ritmo', warn: 'Lenta', ok: 'In linea', ahead: 'Avanti' }
-const LEVEL_ORDER = { bad: 0, warn: 1, ok: 2, ahead: 3 }
 
-/** The pace of a month at a day: { day, days, pace }; a past month is 1, a future one 0. */
+/**
+ * Who is behind, against the team (no targets needed). One flag per person, the worst:
+ *   - average call score under LOW_SCORE, with at least MIN_SCORED scored calls: red "Voto basso".
+ *   - wins none of at least MIN_DEMOS demos held: "Nessuna demo vinta su N", red once the period
+ *     is over, orange while it runs (a demo of this week may still be open).
+ *   - close rate under CLOSE_SHARE of the team's, with at least MIN_DEMOS demos held: orange.
+ *   - average score SCORE_GAP or more under the team's, with at least MIN_SCORED scored calls:
+ *     orange.
+ *   - month view with a goal: the pace pill above.
+ * Fewer calls or demos than the minimum: no flag, the numbers say too little.
+ */
+export const FLAGS = { MIN_SCORED: 3, LOW_SCORE: 60, SCORE_GAP: 10, MIN_DEMOS: 4, CLOSE_SHARE: 0.5 }
+const FLAG_ORDER = { bad: 0, warn: 1, good: 2 }
+
 export function paceOf(ym, today) {
-  const days = daysInMonth(ym)
-  const now = monthOf(today)
-  if (ym < now) return { day: days, days, pace: 1 }
-  if (ym > now) return { day: 0, days, pace: 0 }
-  const day = Number(today.slice(8, 10))
-  return { day, days, pace: day / days }
+  return periodPace(periodOf('month', `${ym}-01`), today)
 }
 
 export function levelOf(actual, expected) {
@@ -183,7 +249,7 @@ export function levelOf(actual, expected) {
 const SETTER_KEYS = ['apptsSet', 'apptsShown', 'calls']
 const CLOSER_KEYS = ['closes', 'demos', 'discos', 'revenue']
 
-/** Which goals count for a role, in the order they are told (the first is the main one). */
+/** Which goals count for a role. */
 export function keysOf(role) {
   if (role === 'SETTER') return SETTER_KEYS
   if (role === 'CLOSER') return CLOSER_KEYS
@@ -191,108 +257,122 @@ export function keysOf(role) {
 }
 
 const pct = (part, all) => (all > 0 ? Math.round((part / all) * 100) : null)
-
-/** Show-up: of the demos (closers) or discoveries (setters) due, how many happened. */
-export function showUp(member, key) {
-  const closer = CLOSER_KEYS.includes(key)
-  return closer ? pct(member.demosHeld, member.demosHeld + member.demoNoShows) : pct(member.discosHeld, member.discosHeld + member.discoNoShows)
-}
-
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
-const NOUN = {
-  closes: ['chiusura', 'chiusure'],
-  demos: ['demo fatta', 'demo fatte'],
-  discos: ['disco fatta', 'disco fatte'],
-  apptsSet: ['appuntamento', 'appuntamenti'],
-  apptsShown: ['presentato', 'presentati'],
-  calls: ['chiamata', 'chiamate']
+
+/** Average Fathom score /100, or null with no scored call. */
+export const avgScore = (s) => (s.scored > 0 ? Math.round(s.scoreSum / s.scored) : null)
+/** Demos won / demos held, or null with no demo held. */
+export const closeRate = (s) => (s.demosHeld > 0 ? s.demosWon / s.demosHeld : null)
+/**
+ * Show-up %: of the discoveries a setter booked, how many happened; for closers and full stack, of
+ * their demos. Null with nothing due.
+ */
+export function showUpOf(m) {
+  return m.role === 'SETTER' ? pct(m.discosHeld, m.discosHeld + m.discoNoShows) : pct(m.demosHeld, m.demosHeld + m.demoNoShows)
 }
 
-export function amount(key, n) {
-  return key === 'revenue' ? euro(n) + ' firmati' : plural(n, ...NOUN[key])
+export function hasActivity(s) {
+  return (s.calls ?? 0) + s.apptsSet + s.demosHeld + s.demoNoShows + s.discosHeld + s.discoNoShows + s.closes + s.scored > 0
 }
 
-/** The one line under a name: what was done, against what, and the show-up when it is known. */
-export function whyLine(member, key, goal, expected) {
-  const a = member.actual[key] ?? 0
-  const parts = []
-  const show = showUp(member, key)
-  if (key === 'closes') {
-    parts.push(`${plural(a, 'chiusura', 'chiusure')} su ${member.actual.demos ?? 0} demo`, `obiettivo ${goal}`)
-  } else if (goal !== null) {
-    parts.push(`${amount(key, a)} su ${key === 'revenue' ? euro(goal) : goal}`)
-    const need = Math.ceil(expected)
-    if (a < need) parts.push(`servono ${key === 'revenue' ? euro(need) : need} a questa data`)
-    else if (a > need && key !== 'revenue') parts.push(`${a - need} in più del ritmo`)
-  } else {
-    parts.push(amount(key, a))
+/** A monthly goal set in Sales for this person, on a key that counts for their role (month view only). */
+const hasGoal = (m) => !!m.goal && keysOf(m.role).some((k) => m.goal[k])
+
+const GOAL_NOUN = { closes: 'chiusure', demos: 'demo', discos: 'disco', apptsSet: 'fissati', apptsShown: 'presentati', calls: 'chiamate', revenue: '€ firmati' }
+
+/** The goal a person is furthest behind on, in the month view: { level, text } or null. */
+function paceFlag(m, pace) {
+  if (!m.goal || !m.actual) return null
+  let worst = null
+  for (const key of keysOf(m.role)) {
+    const goal = m.goal[key]
+    if (!goal) continue
+    const r = { key, goal, ...levelOf(m.actual[key] ?? 0, goal * pace) }
+    if (!worst || r.ratio < worst.ratio) worst = r
   }
-  if (show !== null) parts.push(`show-up ${show}%`)
-  return parts.join(' · ')
+  if (!worst || worst.level === 'ok') return null
+  const text = `${LEVEL_NAME[worst.level]}: ${m.actual[worst.key] ?? 0} su ${worst.goal} ${GOAL_NOUN[worst.key]}`
+  return { level: worst.level === 'ahead' ? 'good' : worst.level, text }
+}
+
+/** The one flag of a person (see FLAGS), or null. */
+export function flagOf(m, team, today) {
+  const flags = []
+  const avg = avgScore(m)
+  const teamAvg = team.totals ? avgScore(team.totals) : null
+  const rate = closeRate(m)
+  const teamRate = team.totals ? closeRate(team.totals) : null
+  if (avg !== null && m.scored >= FLAGS.MIN_SCORED) {
+    if (avg < FLAGS.LOW_SCORE) flags.push({ level: 'bad', text: `Voto basso: ${avg}/100` })
+    else if (teamAvg !== null && avg <= teamAvg - FLAGS.SCORE_GAP) flags.push({ level: 'warn', text: `Voto sotto la squadra: ${avg} contro ${teamAvg}` })
+  }
+  if (rate !== null && m.demosHeld >= FLAGS.MIN_DEMOS) {
+    if (m.demosWon === 0) flags.push({ level: today > team.period.to ? 'bad' : 'warn', text: `Nessuna demo vinta su ${m.demosHeld}` })
+    else if (teamRate && rate < teamRate * FLAGS.CLOSE_SHARE) flags.push({ level: 'warn', text: `Chiude poco: ${Math.round(rate * 100)}% contro ${Math.round(teamRate * 100)}%` })
+  }
+  if (team.period.kind === 'month') {
+    const p = paceFlag(m, periodPace(team.period, today).pace)
+    if (p) flags.push(p)
+  }
+  flags.sort((a, b) => FLAG_ORDER[a.level] - FLAG_ORDER[b.level])
+  return flags[0] ?? null
 }
 
 /**
- * One row per person with a goal: the goal they are furthest behind on decides the pill and the
- * line. Worst first. People with no goal for the month come after, without a pill.
+ * The team view: people with activity in the period (flagged first, then by average score from
+ * the lowest), and the ones without, folded.
  */
-export function teamRows(team, today) {
-  const pace = paceOf(team.month, today)
+export function teamView(team, today) {
   const rows = []
-  const noGoal = []
+  const idle = []
   for (const m of team.members) {
-    const keys = keysOf(m.role)
-    let worst = null
-    for (const key of keys) {
-      const goal = m.goal[key]
-      if (!goal) continue
-      const expected = goal * pace.pace
-      const { ratio, level } = levelOf(m.actual[key] ?? 0, expected)
-      if (!worst || ratio < worst.ratio) worst = { key, goal, expected, ratio, level }
-    }
-    if (!worst) {
-      const key = m.role === 'SETTER' ? 'apptsSet' : 'closes'
-      const other = m.role === 'FULL_STACK' ? ` · ${amount('apptsSet', m.actual.apptsSet ?? 0)}` : ''
-      const why = key === 'closes' ? `${plural(m.actual.closes ?? 0, 'chiusura', 'chiusure')} su ${m.actual.demos ?? 0} demo${other}` : amount(key, m.actual[key] ?? 0)
-      const show = showUp(m, key)
-      noGoal.push({ userId: m.userId, name: m.name, role: m.role, why: show === null ? why : `${why} · show-up ${show}%`, activity: (m.actual.closes ?? 0) * 10 + (m.actual.demos ?? 0) + (m.actual.apptsSet ?? 0) })
+    // Someone with a goal and nothing done is the one most behind: never folded away.
+    if (!hasActivity(m) && !(team.period.kind === 'month' && hasGoal(m))) {
+      idle.push({ userId: m.userId, name: m.name, role: m.role })
       continue
     }
-    const done = m.actual[worst.key] ?? 0
-    rows.push({
-      userId: m.userId,
-      name: m.name,
-      role: m.role,
-      key: worst.key,
-      level: worst.level,
-      pill: LEVEL_NAME[worst.level],
-      ratio: worst.ratio,
-      why: whyLine(m, worst.key, worst.goal, worst.expected),
-      fill: Math.min(1, done / worst.goal),
-      marker: pace.pace
-    })
+    rows.push({ ...m, avg: avgScore(m), rate: closeRate(m), show: showUpOf(m), flag: flagOf(m, team, today) })
   }
-  rows.sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] || a.ratio - b.ratio || a.name.localeCompare(b.name, 'it'))
-  noGoal.sort((a, b) => a.activity - b.activity || a.name.localeCompare(b.name, 'it'))
-  return { pace, rows, noGoal }
+  const rank = (r) => (r.flag ? FLAG_ORDER[r.flag.level] : 1.5)
+  rows.sort((a, b) => rank(a) - rank(b) || (a.avg ?? 101) - (b.avg ?? 101) || a.name.localeCompare(b.name, 'it'))
+  idle.sort((a, b) => a.name.localeCompare(b.name, 'it'))
+  return { rows, idle, summary: team.totals ? teamSummary(team.totals) : null }
 }
 
-/** The whole team against the targets set in Sales: closes and appointments set. */
+/** "41 fissati · 12 demo · 3 chiusure · show-up 78% · voto medio 72/100 su 34 call" */
+export function teamSummary(t) {
+  const parts = [plural(t.apptsSet, 'fissato', 'fissati'), `${t.demosHeld} demo`, plural(t.closes, 'chiusura', 'chiusure')]
+  const show = pct(t.demosHeld, t.demosHeld + t.demoNoShows)
+  if (show !== null) parts.push(`show-up demo ${show}%`)
+  const rate = closeRate(t)
+  if (rate !== null) parts.push(`chiusura ${Math.round(rate * 100)}%`)
+  const avg = avgScore(t)
+  parts.push(avg === null ? 'nessuna call valutata' : `voto medio ${avg}/100 su ${t.scored} call`)
+  return parts.join(' · ')
+}
+
+/** The team's totals against the monthly targets set in Sales (month view). */
 export function squadRow(team, today) {
-  if (!team.totals || !team.targets) return null
-  const pace = paceOf(team.month, today)
-  const parts = []
+  if (team.period.kind !== 'month' || !team.totals || !team.targets) return null
+  const pace = periodPace(team.period, today).pace
   let worst = null
+  const parts = []
   for (const [key, done, goal] of [
     ['closes', team.totals.closes, team.targets.closes],
     ['apptsSet', team.totals.apptsSet, team.targets.apptsSet]
   ]) {
     if (!goal) continue
-    const r = { key, done, goal, ...levelOf(done, goal * pace.pace) }
-    parts.push(`${amount(key, done)} su ${goal}`)
+    parts.push(`${done} su ${goal} ${GOAL_NOUN[key]}`)
+    const r = levelOf(done, goal * pace)
     if (!worst || r.ratio < worst.ratio) worst = r
   }
   if (!worst) return null
-  return { level: worst.level, pill: LEVEL_NAME[worst.level], why: parts.join(' · '), fill: Math.min(1, worst.done / worst.goal), marker: pace.pace }
+  return { level: worst.level, pill: LEVEL_NAME[worst.level], text: `Obiettivo del mese: ${parts.join(' · ')}` }
+}
+
+/** The colour of an average score in the team table: red under LOW_SCORE (the same line as the flag), orange under 70. */
+export function teamScoreClass(avg) {
+  return avg < FLAGS.LOW_SCORE ? 'low' : avg < 70 ? 'mid' : 'good'
 }
 
 export const ROLE_NAME = { SETTER: 'setter', CLOSER: 'closer', FULL_STACK: 'full stack' }
@@ -311,45 +391,97 @@ export function euro(n) {
 const has = (v) => typeof v === 'number' && Number.isFinite(v)
 
 /**
- * The money tiles of a month or of all months, only for the numbers Sales sent:
- * { key, label, value, sub, big, tone }. `tone`: good (money in), bad (below zero), or none.
+ * The money tiles of a month or of all months, in this order, only for the numbers Sales sent:
+ * Incassato nel mese, MRR incassato, Firmato, Rinnovi, Da incassare, Fatturato a fine mese.
+ * Each: { key, label, value, sub, big, tone }. Over all months "Incassato nel mese" becomes
+ * "Incassato" and "Fatturato a fine mese" is left out (it is a month's number).
  */
 export function moneyTiles(m) {
   if (!m) return []
   const total = m.view === 'totale'
   const tiles = []
+  if (!total && has(m.entratoNelMese))
+    tiles.push({ key: 'entrato', label: 'Incassato nel mese', value: euro(m.entratoNelMese), sub: has(m.recuperato) && m.recuperato > 0 ? `di cui ${euro(m.recuperato)} dai mesi prima` : null, big: true, tone: 'good' })
+  else if (has(m.incassato)) tiles.push({ key: 'incassato', label: total ? 'Incassato' : 'Incassato nel mese', value: euro(m.incassato), sub: total ? 'tutte le rate pagate' : null, big: true, tone: 'good' })
+  if (m.mrr) tiles.push({ key: 'mrr', label: 'MRR incassato', value: euro(m.mrr.incassato), sub: `da incassare ${euro(m.mrr.daIncassare)}` })
   if (has(m.firmato))
     tiles.push({ key: 'firmato', label: 'Firmato', value: euro(m.firmato), sub: has(m.firmatiCount) ? plural(m.firmatiCount, 'contratto', 'contratti') : null })
   if (m.rinnovi) tiles.push({ key: 'rinnovi', label: 'Rinnovi', value: euro(m.rinnovi.value), sub: m.rinnovi.count ? `${plural(m.rinnovi.count, 'rinnovo firmato', 'rinnovi firmati')}` : 'nessun rinnovo firmato' })
-  if (has(m.daIncassare))
-    tiles.push({ key: 'daIncassare', label: 'Da incassare', value: euro(m.daIncassare), sub: has(m.fatturato) ? `${total ? 'rate di tutti i mesi' : 'rate del mese'} ${euro(m.fatturato)}` : null })
-  if (!total && has(m.entratoNelMese))
-    tiles.push({ key: 'entrato', label: 'Incassato nel mese', value: euro(m.entratoNelMese), sub: has(m.recuperato) && m.recuperato > 0 ? `di cui ${euro(m.recuperato)} dai mesi prima` : has(m.incassato) ? `rate del mese pagate ${euro(m.incassato)}` : null, big: true, tone: 'good' })
-  else if (has(m.incassato)) tiles.push({ key: 'incassato', label: total ? 'Incassato' : 'Incassato nel mese', value: euro(m.incassato), sub: total ? 'tutte le rate pagate' : null, big: true, tone: 'good' })
-  if (m.mrr) tiles.push({ key: 'mrr', label: 'MRR incassato', value: euro(m.mrr.incassato), sub: `da incassare ${euro(m.mrr.daIncassare)}` })
-  if (has(m.netto)) {
-    let sub = null
-    if (has(m.quoteSoci)) {
-      const margin = m.netto - m.quoteSoci
-      const p = has(m.incassato) && m.incassato > 0 ? Math.round((margin / m.incassato) * 100) : null
-      sub = `margine ${euro(margin)}${p === null ? '' : ` · ${p}%`}`
-    }
-    tiles.push({ key: 'netto', label: 'Netto', value: euro(m.netto), sub, tone: m.netto < 0 ? 'bad' : null })
-  }
-  if (m.cassa && has(m.cassa.residuoOggi))
-    tiles.push({
-      key: 'cassa',
-      label: 'Residuo in cassa oggi',
-      value: euro(m.cassa.residuoOggi),
-      sub: has(m.cassa.residuoAPagamentiFatti) ? `a pagamenti fatti ${euro(m.cassa.residuoAPagamentiFatti)}` : null,
-      big: true,
-      tone: m.cassa.residuoOggi < 0 ? 'bad' : null
-    })
+  if (has(m.daIncassare)) tiles.push({ key: 'daIncassare', label: 'Da incassare', value: euro(m.daIncassare), sub: total ? 'rate di tutti i mesi non pagate' : 'rate del mese non pagate' })
+  if (!total && has(m.fatturato))
+    tiles.push({ key: 'fatturato', label: 'Fatturato a fine mese', value: euro(m.fatturato), sub: has(m.incassato) && has(m.daIncassare) ? `rate del mese: ${euro(m.incassato)} pagate più ${euro(m.daIncassare)} da pagare` : 'rate del mese, pagate o no' })
   // Two small tiles per row (the grid fills holes): an odd one out takes the whole row.
   const all = tiles.map((t) => ({ sub: null, big: false, tone: null, ...t }))
   const small = all.filter((t) => !t.big)
   if (small.length % 2) small[small.length - 1].big = true
   return all
+}
+
+// ---------- the cash chart ----------
+
+export const CHART_MONTHS = 6
+export const SERIES = [
+  { key: 'collected', label: 'Totale incassato' },
+  { key: 'scheduled', label: 'Da incassare' },
+  { key: 'acquisition', label: 'Costo acquisizione' },
+  { key: 'software', label: 'Software' },
+  { key: 'netto', label: 'Netto' }
+]
+
+/** The months of the chart: the 6 ending at `end` (YYYY-MM); a month Sales did not send is all zero. */
+export function cashWindow(months, end, n = CHART_MONTHS) {
+  const by = new Map((months || []).map((m) => [m.month, m]))
+  const out = []
+  for (let i = n - 1; i >= 0; i--) {
+    const month = shiftMonth(end, -i)
+    out.push(by.get(month) ?? { month, collected: 0, scheduled: 0, acquisition: 0, software: 0, netto: 0 })
+  }
+  return out
+}
+
+/** The smallest round step (1, 2, 2,5 or 5 times a power of ten) that spans min..max in `lines` steps or fewer. */
+export function niceStep(min, max, lines = 7) {
+  const range = max - min
+  if (!(range > 0)) return 1000
+  let pow = 10 ** Math.floor(Math.log10(range / lines))
+  for (;;) {
+    for (const f of [1, 2, 2.5, 5]) {
+      const step = f * pow
+      if (Math.ceil(max / step) - Math.floor(min / step) <= lines) return step
+    }
+    pow *= 10
+  }
+}
+
+/** The value axis: from the lowest (0, or a negative netto) to the tallest bar, on round steps. */
+export function chartScale(rows) {
+  let max = 0
+  let min = 0
+  for (const r of rows) {
+    max = Math.max(max, r.collected + r.scheduled, r.acquisition, r.software, r.netto)
+    min = Math.min(min, r.netto, r.acquisition, r.software)
+  }
+  const step = niceStep(min, max)
+  const top = Math.max(step, Math.ceil(max / step) * step)
+  const bottom = Math.floor(min / step) * step
+  const ticks = []
+  for (let v = bottom; v <= top + step / 2; v += step) ticks.push(Math.round(v))
+  return { top, bottom, ticks }
+}
+
+/** Axis labels: "0", "500", "12k", "1,5k", "-2k". */
+export function shortEuro(v) {
+  const a = Math.abs(v)
+  const sign = v < 0 ? '-' : ''
+  if (a < 1000) return sign + a
+  const k = a / 1000
+  return sign + (Number.isInteger(k) ? String(k) : k.toFixed(1).replace('.', ',')) + 'k'
+}
+
+/** "dic", or "dic 26" on a January or the first month, so the year can be told. */
+export function monthTick(ym, i) {
+  const [y, m] = ym.split('-').map(Number)
+  return i === 0 || m === 1 ? `${MONTHS_SHORT[m - 1]} ${String(y).slice(2)}` : MONTHS_SHORT[m - 1]
 }
 
 // ---------- the lead ----------

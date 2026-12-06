@@ -49,6 +49,8 @@ html,
 body {
   margin: 0;
   height: 100%;
+  /* The panel scrolls inside its screens, never as a whole. */
+  overflow: hidden;
   background: var(--panel);
   color: var(--fg);
   font-family: var(--body);
@@ -101,7 +103,9 @@ input:focus-visible {
 .device {
   position: relative;
   height: 100%;
+  /* clip, not hidden: focus or scrollIntoView must never shift the whole panel. */
   overflow: hidden;
+  overflow: clip;
   background: var(--panel);
 }
 .screen {
@@ -813,4 +817,332 @@ input:focus-visible {
   padding: 8px 10px;
   font-size: 12.5px;
   z-index: 20;
+}
+
+/* ----- day navigation ----- */
+.day-h {
+  align-items: center;
+  gap: 2px;
+}
+.daytitle {
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  font: inherit;
+  color: var(--fg);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  border-radius: 5px;
+}
+.daytitle:hover {
+  background: var(--raise);
+}
+.day-h .toggle {
+  margin-left: 4px;
+}
+
+/* ----- team ----- */
+.seg {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+.period-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: -2px 0 8px;
+}
+.period-nav .month {
+  font-size: 12px;
+  font-weight: 700;
+  min-width: 120px;
+  text-align: center;
+}
+.period-nav .n {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+.seg .toggle {
+  margin-left: 0;
+}
+.sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin: -4px 0 6px;
+  text-align: right;
+}
+.summary {
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--raise);
+  border-radius: 7px;
+  padding: 7px 9px;
+  margin-bottom: 6px;
+  line-height: 1.45;
+}
+.summary b {
+  color: var(--gold);
+}
+.squad {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.kpi {
+  display: grid;
+  font-variant-numeric: tabular-nums;
+}
+.kpi-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px 30px 28px 36px 42px 30px;
+  gap: 4px;
+  align-items: center;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+}
+.kpi-row.kpi-head {
+  border-top: 0;
+  padding: 2px 0 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.kpi-row.kpi-head span {
+  text-align: right;
+  cursor: help;
+}
+.kpi-row .who {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.kpi-row .nm {
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kpi-row .role {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.kpi-row .num {
+  text-align: right;
+}
+.kpi-row .num.dim {
+  color: var(--muted);
+}
+.score-c.good {
+  color: var(--good);
+  font-weight: 800;
+}
+.score-c.mid {
+  color: var(--warn);
+  font-weight: 800;
+}
+.score-c.low {
+  color: var(--bad);
+  font-weight: 800;
+}
+.flag.bad {
+  color: var(--bad);
+  font-weight: 700;
+}
+.flag.warn {
+  color: var(--warn);
+  font-weight: 700;
+}
+.flag.good {
+  color: var(--good);
+  font-weight: 700;
+}
+.kpi-row.flag-bad .nm::before,
+.kpi-row.flag-warn .nm::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: middle;
+  background: var(--bad);
+}
+.kpi-row.flag-warn .nm::before {
+  background: var(--warn);
+}
+.idle-list {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 2px 6px 4px;
+  line-height: 1.5;
+}
+
+/* ----- the cash chart ----- */
+:root {
+  --c-in: var(--good);
+  --c-acq: #f43f5e;
+  --c-sw: #a855f7;
+  --c-net: #f59e0b;
+}
+.chart {
+  margin-top: 10px;
+  background: var(--raise);
+  border-radius: 8px;
+  padding: 8px 8px 6px;
+}
+.chart-h {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--fg);
+  margin-bottom: 4px;
+}
+.chart-h span {
+  color: var(--muted);
+  font-weight: 500;
+}
+.chart-plot {
+  position: relative;
+}
+.chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.chart-svg .axis {
+  stroke: var(--line);
+  stroke-width: 0.6;
+  stroke-dasharray: 2 2;
+}
+.chart-svg .axis.zero {
+  stroke: var(--muted);
+  stroke-dasharray: none;
+  stroke-width: 0.8;
+}
+.chart-svg .tick {
+  fill: var(--muted);
+  font-size: 9px;
+  font-family: var(--body);
+}
+.chart-svg .tick.on {
+  fill: var(--gold);
+  font-weight: 800;
+}
+.chart-svg .b-in {
+  fill: var(--c-in);
+}
+.chart-svg .b-due {
+  fill: url(#due);
+  stroke: var(--c-in);
+  stroke-width: 0.6;
+  stroke-dasharray: 2 1.5;
+}
+.chart-svg .due-bg {
+  fill: var(--c-in);
+  fill-opacity: 0.12;
+}
+.chart-svg .due-dot {
+  fill: var(--c-in);
+}
+.chart-svg .b-acq {
+  fill: var(--c-acq);
+}
+.chart-svg .b-sw {
+  fill: var(--c-sw);
+}
+.chart-svg .b-net {
+  fill: var(--c-net);
+}
+.chart-svg .month rect:not(.hit) {
+  opacity: 0.45;
+}
+.chart-svg .month.on rect:not(.hit),
+.chart-svg .month.all rect:not(.hit) {
+  opacity: 1;
+}
+.chart-svg .hit {
+  fill: transparent;
+  cursor: pointer;
+  outline: none;
+}
+.chart-svg .hit:hover,
+.chart-svg .hit:focus-visible {
+  fill: rgba(255, 255, 255, 0.05);
+}
+.chart-svg .hit:focus-visible {
+  stroke: var(--gold);
+  stroke-width: 1;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.legend span,
+.tip-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.legend i,
+.tip-row i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.sw-collected {
+  background: var(--c-in);
+}
+.sw-scheduled {
+  background: radial-gradient(circle, var(--c-in) 0.9px, transparent 1.1px) 0 0 / 3px 3px, color-mix(in srgb, var(--c-in) 15%, transparent);
+  outline: 1px dashed var(--c-in);
+  outline-offset: -1px;
+}
+.sw-acquisition {
+  background: var(--c-acq);
+}
+.sw-software {
+  background: var(--c-sw);
+}
+.sw-netto {
+  background: var(--c-net);
+}
+.tip {
+  position: absolute;
+  top: 0;
+  width: 170px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-size: 11px;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  z-index: 3;
+}
+.tip b {
+  display: block;
+  margin-bottom: 3px;
+  text-transform: capitalize;
+}
+.tip-row {
+  display: grid;
+  grid-template-columns: 8px 1fr auto;
+  gap: 5px;
+  width: 100%;
+  color: var(--muted);
+}
+.tip-v {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
 }

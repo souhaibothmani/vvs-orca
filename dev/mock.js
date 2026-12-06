@@ -47,25 +47,51 @@ const calls = [
 ]
 const counts = { DISCOVERY: 0, DEMO: 0, ONBOARDING: 0, RENEWAL: 0 }
 for (const c of calls) counts[c.type]++
-const goal = (x) => ({ calls: null, apptsSet: null, apptsShown: null, discos: null, demos: null, closes: null, revenue: null, ...x })
-const actual = (x) => ({ calls: 0, apptsSet: 0, apptsShown: 0, discos: 0, demos: 0, closes: 0, revenue: 0, ...x })
-const team = {
-  month: MONTH,
-  members: [
-    { userId: 1, name: 'Marco Ferri', role: 'CLOSER', goal: goal({ closes: 6, demos: 12 }), actual: actual({ closes: 0, demos: 4 }), demosHeld: 2, demoNoShows: 2, discosHeld: 0, discoNoShows: 0 },
-    { userId: 2, name: 'Giulia Conti', role: 'SETTER', goal: goal({ apptsSet: 40 }), actual: actual({ apptsSet: 5 }), demosHeld: 0, demoNoShows: 0, discosHeld: 3, discoNoShows: 1 },
-    { userId: 3, name: 'Elena Russo', role: 'CLOSER', goal: goal({ closes: 6 }), actual: actual({ closes: 2, demos: 5 }), demosHeld: 5, demoNoShows: 1, discosHeld: 0, discoNoShows: 0 },
-    { userId: 4, name: 'Luca Moretti', role: 'SETTER', goal: goal({ apptsSet: 40 }), actual: actual({ apptsSet: 30 }), demosHeld: 0, demoNoShows: 0, discosHeld: 8, discoNoShows: 2 },
-    { userId: 5, name: 'Nadia Ricci', role: 'FULL_STACK', goal: goal(), actual: actual({ closes: 1, demos: 2, apptsSet: 6 }), demosHeld: 2, demoNoShows: 0, discosHeld: 4, discoNoShows: 1 }
-  ],
-  totals: { closes: 3, apptsSet: 41 },
-  targets: { closes: 20, apptsSet: 140 },
-  loadedAt: now - 2 * 60_000
+const DAY_MS = 86_400_000
+const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * DAY_MS).toISOString().slice(0, 10)
+const stats = (x) => ({ calls: 0, apptsSet: 0, demosHeld: 0, demoNoShows: 0, discosHeld: 0, discoNoShows: 0, closes: 0, demosWon: 0, scored: 0, scoreSum: 0, ...x })
+const person = (userId, name, role, x) => ({ userId, name, role, goal: null, actual: null, ...stats(x) })
+const team = ({ kind, day }) => {
+  const from = kind === 'month' ? day.slice(0, 8) + '01' : day
+  const to = kind === 'month' ? new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7), 0)).toISOString().slice(0, 10) : addDays(day, 6)
+  const k = kind === 'month' ? 4 : 1
+  const members = [
+    person(1, 'Marco Ferri', 'CLOSER', { demosHeld: 4 * k, demoNoShows: 2, closes: 0, demosWon: 0, scored: 4 * k, scoreSum: 4 * k * 52 }),
+    person(2, 'Elena Russo', 'CLOSER', { demosHeld: 5 * k, demoNoShows: 1, closes: 2 * k, demosWon: 2 * k, scored: 6 * k, scoreSum: 6 * k * 81 }),
+    person(3, 'Giulia Conti', 'SETTER', { apptsSet: 9 * k, discosHeld: 6 * k, discoNoShows: 3 }),
+    person(4, 'Luca Moretti', 'SETTER', { apptsSet: 14 * k, discosHeld: 11 * k, discoNoShows: 2 }),
+    person(5, 'Nadia Ricci', 'FULL_STACK', { apptsSet: 3 * k, demosHeld: 2 * k, closes: 1 * k, demosWon: 1 * k, scored: 2 * k, scoreSum: 2 * k * 70 }),
+    person(6, 'Paolo Sala', 'FULL_STACK', { demosHeld: 4 * k, closes: 1, demosWon: 1, scored: 5 * k, scoreSum: 5 * k * 66 }),
+    person(7, 'Rita Bianchi', 'SETTER', {}),
+    person(8, 'Tommaso Villa', 'FULL_STACK', {}),
+    person(9, 'Sofia Marino', 'FULL_STACK', {})
+  ]
+  const totals = stats({})
+  for (const m of members) for (const key of Object.keys(totals)) totals[key] += m[key]
+  return { period: { kind, from, to }, members, totals, targets: kind === 'month' ? { closes: 20, apptsSet: 140 } : null, scoresError: null, loadedAt: now - 2 * 60_000 }
 }
 const money = (view) =>
   view === 'totale'
-    ? { view, firmato: 412000, firmatiCount: 97, rinnovi: { count: 9, value: 38500 }, fatturato: 268300, incassato: 231900, entratoNelMese: null, recuperato: null, daIncassare: 36400, mrr: { incassato: 120400, daIncassare: 18900 }, netto: 98700, quoteSoci: 42000, cassa: { residuoOggi: 61200, residuoAPagamentiFatti: 54800 }, loadedAt: now }
-    : { view, firmato: 12400, firmatiCount: 7, rinnovi: { count: 1, value: 3600 }, fatturato: 12400, incassato: 8150, entratoNelMese: 9300, recuperato: 1150, daIncassare: 4250, mrr: { incassato: 3200, daIncassare: 1100 }, netto: 5900, quoteSoci: 2000, cassa: { residuoOggi: 21300, residuoAPagamentiFatti: 14800 }, loadedAt: now }
+    ? { view, firmato: 412000, firmatiCount: 97, rinnovi: { count: 9, value: 38500 }, fatturato: 268300, incassato: 231900, entratoNelMese: null, recuperato: null, daIncassare: 36400, mrr: { incassato: 120400, daIncassare: 18900 }, loadedAt: now }
+    : { view, firmato: 12400, firmatiCount: 7, rinnovi: { count: 1, value: 3600 }, fatturato: 12400, incassato: 8150, entratoNelMese: 9300, recuperato: 1150, daIncassare: 4250, mrr: { incassato: 3200, daIncassare: 1100 }, loadedAt: now }
+// Six months of invented cash, ending this month; one with a negative netto.
+const cash = () => {
+  const out = []
+  const [y, m] = MONTH.split('-').map(Number)
+  const rows = [
+    [14200, 0, 5200, 700],
+    [18900, 0, 6100, 750],
+    [11800, 0, 12400, 820],
+    [21500, 600, 7300, 900],
+    [24800, 1900, 8200, 900],
+    [9300, 4250, 3900, 950]
+  ]
+  rows.forEach(([collected, scheduled, acquisition, software], i) => {
+    const d = new Date(Date.UTC(y, m - 1 - (rows.length - 1 - i), 1))
+    out.push({ month: d.toISOString().slice(0, 7), collected, scheduled, acquisition, software, netto: collected - acquisition - software })
+  })
+  return { months: out, loadedAt: now }
+}
 const lead = ({ contactId, dealId }) => {
   const c = calls.find((x) => x.contactId === contactId) ?? calls[3]
   const demo = c.type === 'DEMO'
@@ -113,8 +139,18 @@ const answers = {
     return auth()
   },
   'auth.logout': () => ((loggedIn = false), auth()),
-  'home.get': () => (loggedIn ? { auth: auth(), today: { day: DAY, calls, counts, total: calls.length, loadedAt: now - 2 * 60_000 }, team, errors: {} } : { auth: auth(), today: null, team: null, errors: {} }),
+  'home.get': () => (loggedIn ? { auth: auth(), today: { day: DAY, calls, counts, total: calls.length, loadedAt: now - 2 * 60_000 }, error: null } : { auth: auth(), today: null, error: null }),
+  // Another day: the same calls moved to it, a few less.
+  'day.get': ({ day }) => {
+    const shift = (Date.parse(day + 'T12:00:00Z') - Date.parse(DAY + 'T12:00:00Z'))
+    const moved = calls.slice(0, 5).map((c) => ({ ...c, id: c.id + day, start: c.start + shift, end: c.end + shift, noShow: shift < 0 && c.noShow }))
+    const n = { DISCOVERY: 0, DEMO: 0, ONBOARDING: 0, RENEWAL: 0 }
+    for (const c of moved) n[c.type]++
+    return { day, calls: moved, counts: n, total: moved.length, loadedAt: now }
+  },
+  'team.get': (x) => team(x),
   'money.get': ({ view }) => money(view),
+  'cash.get': () => cash(),
   'lead.get': (x) => lead(x)
 }
 const handlers = {}

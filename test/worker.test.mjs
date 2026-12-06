@@ -45,7 +45,13 @@ function fakeSales() {
         ]
       })
     if (u.pathname === '/api/admin/kpi/monthly-goals') return json({ month: u.searchParams.get('month'), members: [{ userId: 1, name: 'Sam Lee', salesRole: 'SETTER', goal: { apptsSet: 40 }, actual: { apptsSet: 9 } }] })
-    if (u.pathname === '/api/admin/kpi/team') return json({ totals: { won: 2, apptsSetTotal: 20 }, targets: { closes: 20, apptsSet: 140 }, members: [{ userId: 1, email: 'sam@example.com', discosHeld: 3, discoNoShows: 1 }] })
+    if (u.pathname === '/api/admin/kpi/team') return json({ totals: { won: 2, apptsSetTotal: 20 }, targets: { closes: 20, apptsSet: 140 }, members: [{ userId: 1, name: 'Sam Lee', salesRole: 'SETTER', email: 'sam@example.com', apptsSet: 9, discosHeld: 3, discoNoShows: 1 }] })
+    if (u.pathname === '/api/admin/fathom/meetings')
+      return json([
+        { id: 1, dealId: 5, userId: 1, score: 70, scheduledStartTime: u.searchParams.get('from') + 'T12:00:00', title: 'Call with Robin Vale', sintesi: 'secret summary' },
+        { id: 2, dealId: null, userId: 1, score: 10, scheduledStartTime: u.searchParams.get('from') + 'T12:00:00' }
+      ])
+    if (u.pathname === '/api/admin/kpi/statistiche') return json({ funnel: { renewalList: [{ cliente: 'Acme' }] }, cashFlow: { months: [{ month: '2026-11', collected: 100, scheduled: 10, adsSpend: 20, commissions: 5, software: 3 }] } })
     if (u.pathname === '/api/admin/kpi/contabilita') return json({ mese: u.searchParams.get('month'), firmato: 1000, firmati: [{ cliente: 'Acme', importo: 1000, rinnovo: false }], netto: 400, costi: { quoteSoci: 100 }, cassa: { residuoOggi: 300, residuoAPagamentiFatti: 200 } })
     if (u.pathname.startsWith('/api/admin/kpi/calendar/lead/')) return json({ deal: { id: 11, leadName: 'Robin Vale', leadPhone: '+39 000', contractSent: true, transcript: 'secret transcript' }, appointments: [], ghlNotes: [] })
     if (u.pathname === '/api/admin/fathom/meetings/deal/11') return json([{ id: 1, title: 'Discovery', score: 85, interesse: 'CALDO', shareUrl: 'https://fathom.example.com/x' }])
@@ -121,7 +127,7 @@ test('no keychain: login refused before anything is sent', async () => {
   assert.equal((await o.ask('auth.status')).canStore, false)
 })
 
-test('home: today without INTERNAL, the team, the status bar; only GETs, a bearer, no workspace header', async () => {
+test('home: today without INTERNAL and the status bar; only GETs, a bearer, no workspace header', async () => {
   const o = await loggedIn()
   assert.equal(o.bar.at(-1).text, '2 call oggi')
   const home = await o.ask('home.get', { fresh: true })
@@ -130,34 +136,86 @@ test('home: today without INTERNAL, the team, the status bar; only GETs, a beare
     ['e1', 'e2']
   )
   assert.deepEqual(home.today.counts, { DISCOVERY: 1, DEMO: 1, ONBOARDING: 0, RENEWAL: 0 })
-  assert.equal(home.team.members[0].discosHeld, 3)
-  assert.deepEqual(home.errors, {})
+  assert.equal(home.error, null)
   assert.ok(calls.every((c) => c.method === 'GET' && c.auth === 'Bearer tok1' && c.market === null))
   const cal = calls.find((c) => c.path === '/api/admin/kpi/calendar')
   assert.equal(cal.query.from, cal.query.to)
-  assert.equal(o.bar.at(-1).text, '2 call oggi')
   assert.equal(o.bar.at(-1).tooltip, 'VVS oggi: 1 Discovery, 1 Demo')
   // A second ask within 5 minutes reads nothing; `fresh` reads again.
   calls.length = 0
   await o.ask('home.get', {})
   assert.equal(calls.length, 0)
   await o.ask('home.get', { fresh: true })
-  assert.equal(calls.length, 3)
+  assert.equal(calls.length, 1)
+})
+
+test('another day: its own calls; the status bar stays on today', async () => {
+  const o = await loggedIn()
+  const bars = o.bar.length
+  const day = await o.ask('day.get', { day: '2026-01-15' })
+  assert.equal(day.day, '2026-01-15')
+  assert.deepEqual(calls.at(-1).query, { from: '2026-01-15', to: '2026-01-15' })
+  assert.equal(o.bar.length, bars)
+  await assert.rejects(o.ask('day.get', { day: '2026-02-30' }), (e) => e.code === 'invalid_params')
+})
+
+test('team: a week by from/to, a month with its goals; scores of sales calls only', async () => {
+  const o = await loggedIn()
+  const week = await o.ask('team.get', { kind: 'week', day: '2026-12-03' })
+  assert.deepEqual(week.period, { kind: 'week', from: '2026-11-30', to: '2026-12-06' })
+  assert.deepEqual(calls.find((c) => c.path === '/api/admin/kpi/team').query, { from: '2026-11-30', to: '2026-12-06' })
+  // Fathom keeps UTC: a day more on each side.
+  assert.deepEqual(calls.find((c) => c.path === '/api/admin/fathom/meetings').query, { from: '2026-11-29', to: '2026-12-07' })
+  assert.ok(!calls.some((c) => c.path === '/api/admin/kpi/monthly-goals'))
+  assert.equal(week.members[0].apptsSet, 9)
+  assert.equal(week.members[0].goal, null)
+  assert.equal(week.targets, null)
+  assert.ok(!JSON.stringify(week).includes('@') && !JSON.stringify(week).includes('secret'))
+  calls.length = 0
+  const month = await o.ask('team.get', { kind: 'month', day: '2026-12-03' })
+  assert.deepEqual(calls.find((c) => c.path === '/api/admin/kpi/team').query, { month: '2026-12' })
+  assert.deepEqual(calls.find((c) => c.path === '/api/admin/kpi/monthly-goals').query, { month: '2026-12' })
+  assert.equal(month.members[0].goal.apptsSet, 40)
+  assert.deepEqual(month.targets, { closes: 20, apptsSet: 140 })
+  await assert.rejects(o.ask('team.get', { kind: 'year', day: '2026-12-03' }), (e) => e.code === 'invalid_params')
+  // Fathom down: the numbers still come, without scores, and say why.
+  sales.status['/api/admin/fathom/meetings'] = 503
+  const noScores = await o.ask('team.get', { kind: 'week', day: '2026-12-10', fresh: true })
+  assert.equal(noScores.members[0].apptsSet, 9)
+  assert.match(noScores.scoresError, /503/)
+})
+
+test('back on today: the timer stops reading the other day', async () => {
+  const o = await loggedIn()
+  await o.ask('day.get', { day: '2026-01-15' })
+  await o.ask('home.get', {})
+  calls.length = 0
+  await refreshNow()
+  assert.ok(!calls.some((c) => c.query.from === '2026-01-15'))
 })
 
 test('a part that fails is told, the rest still shows', async () => {
   const o = await loggedIn()
   sales.status['/api/admin/kpi/team'] = 500
-  const home = await o.ask('home.get', {})
+  await assert.rejects(o.ask('team.get', { kind: 'week', day: '2026-12-03' }), /500/)
+  const home = await o.ask('home.get', { fresh: true })
   assert.equal(home.today.calls.length, 2)
-  assert.equal(home.team, null)
-  assert.match(home.errors.team, /500/)
+})
+
+test('cash chart: the months only, from Statistiche', async () => {
+  const o = await loggedIn()
+  const c = await o.ask('cash.get', {})
+  assert.deepEqual(c.months, [{ month: '2026-11', collected: 100, scheduled: 10, acquisition: 25, software: 3, netto: 72 }])
+  assert.ok(!JSON.stringify(c).includes('Acme'))
+  calls.length = 0
+  await o.ask('cash.get', {})
+  assert.equal(calls.length, 0)
 })
 
 test('a refused token: one new login and the call again', async () => {
   const o = await loggedIn()
   sales.reject.add('tok1')
-  const home = await o.ask('home.get', {})
+  const home = await o.ask('home.get', { fresh: true })
   assert.equal(home.today.calls.length, 2)
   assert.equal(calls.filter((c) => c.path === '/api/auth/login').length, 1)
   assert.ok(calls.filter((c) => c.method === 'GET').at(-1).auth === 'Bearer tok2')
@@ -178,7 +236,7 @@ test('the stored password stops working: logged out, the panel told', async () =
   const o = await loggedIn()
   sales.reject.add('tok1')
   sales.password = 'changed'
-  const home = await o.ask('home.get', {})
+  const home = await o.ask('home.get', { fresh: true })
   assert.equal(home.auth.loggedIn, false)
   assert.equal(o.secrets.size, 0)
   assert.deepEqual(o.posts.at(-1), { event: 'auth.changed', payload: { loggedIn: false, email: null, canStore: true } })
@@ -213,15 +271,19 @@ test('lead sheet: the lead and its Fathom evaluations, no transcript, no contact
   assert.ok(o.logs.every((l) => !l.includes('k/1') && !l.includes('k%2F1')))
 })
 
-test('every 5 minutes: today, the team and the last money view again; the panel told', async () => {
+test('every 5 minutes: today, the day, the team period and the money last asked; the panel told', async () => {
   const o = await loggedIn()
   await o.ask('money.get', { view: '2026-11' })
+  await o.ask('day.get', { day: '2026-01-15' })
+  await o.ask('team.get', { kind: 'month', day: '2026-10-01' })
   calls.length = 0
   await refreshNow()
-  const paths = calls.map((c) => c.path + (c.query.month ? '?' + c.query.month : ''))
-  assert.ok(paths.includes('/api/admin/kpi/calendar'))
-  assert.ok(paths.includes('/api/admin/kpi/team?' + calls.find((c) => c.path === '/api/admin/kpi/team').query.month))
-  assert.ok(paths.includes('/api/admin/kpi/contabilita?2026-11'))
+  const paths = calls.map((c) => c.path + '?' + new URLSearchParams(c.query))
+  assert.ok(paths.some((p) => p.startsWith('/api/admin/kpi/calendar?') && !p.includes('2026-01-15')))
+  assert.ok(paths.includes('/api/admin/kpi/calendar?from=2026-01-15&to=2026-01-15'))
+  assert.ok(paths.includes('/api/admin/kpi/team?month=2026-10'))
+  assert.ok(paths.includes('/api/admin/kpi/contabilita?month=2026-11'))
+  assert.ok(paths.some((p) => p.startsWith('/api/admin/kpi/statistiche?')))
   assert.equal(o.posts.at(-1).event, 'data.updated')
 })
 

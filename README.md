@@ -5,10 +5,13 @@ only reads. It never changes anything in Sales.
 
 ## What it shows
 
-- **Oggi**: the sales calls of today (Italian time). Counters per type (Discovery, Demo,
-  Onboarding, Rinnovo; internal calls are left out). One row per call: time, tag (`DISCO`,
-  `DEMO`, `ONB`, `RINN`), the lead, who runs it, and a dot: green over, red no-show, gold now,
-  empty to come. Four rows around now; the rest behind **Mostra le altre N**.
+- **The calls of a day** (today by default): `‹ ›` move by one day; the title is the day
+  (Oggi, Ieri, Domani, else `lun 8 dic`); a click on it, or **Oggi**, comes back to today.
+  Counters per type (Discovery, Demo, Onboarding, Rinnovo; internal calls are left out). One row
+  per call: time, tag (`DISCO`, `DEMO`, `ONB`, `RINN`), the lead, who runs it, and a dot: green
+  over, red no-show, gold now, empty to come. Four rows around now; the rest behind **Mostra le
+  altre N**. The chosen day is kept when you switch panels, and is today again on a new day. The
+  status bar always counts today.
 - **The lead sheet**: click a row. It slides over the list (back arrow, or Esc): name, stage,
   source, phone and e-mail (selectable), the appointment (type, day, time, calendar, **Entra nella
   call** when it has a meeting link, the previous call), **Trattativa** (setter, closer, source,
@@ -16,34 +19,60 @@ only reads. It never changes anything in Sales.
   (title, date, CALDO / TIEPIDO / FREDDO, score /100, summary, next step, **Apri registrazione
   Fathom**), the notes, and all the calls of the lead. The external-link button opens the admin
   calendar in Sales (Sales has no page per lead).
-- **Team · month** ("who is behind"): each person against their goal for the month at today's
-  date, worst first, with a pill, one line saying why, and a bar with a mark where they should be
-  today. A **Squadra** row compares the team's totals with the targets set in Sales. People with
-  no goal for the month are listed after, without a pill (set goals in Sales, Obiettivi).
-- **Soldi**: `‹ month ›` and **Totale** (all months, as the Statistiche page). Tiles: Firmato,
-  Rinnovi, Da incassare, Incassato nel mese (Incassato over all months), MRR incassato / da
-  incassare, Netto with the margin, Residuo in cassa oggi with the rest after payments. A tile
-  shows only when Sales sends its number. **Apri Statistiche** opens the page in Sales.
+- **Team**: **Settimana** (Monday to Sunday, Italian time) or **Mese**, with `‹ ›` for the period
+  (kept across panel switches).
+  - A **Squadra** line: appointments set, demos held, closes, demo show-up, close rate and the
+    average call score of the period. In the month view, a line against the team targets set in
+    Sales.
+  - One row per person with activity: role, **Fiss.** appointments set, **Demo** held, **Chiu.**
+    closes (renewals included), **Show** show-up (discoveries for setters, demos for the others),
+    **Chiud.** close rate (demos won / demos held), **Voto** average Fathom score /100.
+  - People with no activity in the period fold under **Senza attività (N)**.
+- **Soldi**: `‹ month ›` and **Totale** (all months, as the Statistiche page). Tiles, in order:
+  - **Incassato nel mese**: money that came in during the month by transfer date, late
+    installments of earlier months included (`entratoNelMese`; over all months: `incassato`).
+  - **MRR incassato**: monthly installments (not down payments) of the month paid, with the ones
+    still due.
+  - **Firmato**: contracts signed in the month.
+  - **Rinnovi**: the renewals among them.
+  - **Da incassare**: installments of the month not paid yet (`daIncassare`).
+  - **Fatturato a fine mese**: every installment due in the month, paid or not (`fatturato` of
+    the Contabilità page, its "Da fatturare"; it equals `incassato` + `daIncassare`). Month view
+    only.
+  - **Andamento della cassa**, the last 6 months ending at the chosen month (at this month in
+    Totale), as the chart of the Statistiche page: per month a green bar of what came in with
+    the part still due dotted on top, acquisition cost (ads + commissions, pink), software
+    (purple), netto (collected minus both, amber). Hover or focus a month for its numbers; click
+    it to choose that month.
+  - **Apri Statistiche** opens the page in Sales.
 - **Status bar**: `N call oggi`, the counts per type on hover. Orca gives a plugin no way to open
   its panel from a status bar item, so a click does nothing.
 
 The worker reads Sales again every 5 minutes (also with the panel closed, for the status bar);
-the refresh button reads at once. The open sheet, the month, Totale and "show all" are kept when
-you switch panels.
+the refresh button reads at once. A panel switch keeps the open sheet, the day, the team period,
+the month, Totale and "show all".
 
-### How "behind" is decided
+### Who is behind
 
-One place: `THRESHOLDS` in `panel/logic.js`.
+One place: `FLAGS` and `THRESHOLDS` in `panel/logic.js`. One flag per person, the worst:
 
-- `pace` = day of the month / days in the month (a past month is 1).
-- `expected` = goal × pace; `ratio` = done / expected.
-- ratio < 0.6: **Sotto ritmo**; < 0.9: **Lenta**; up to 1.15: **In linea**; above: **Avanti**.
-- While `expected` is under 1 (the first days of a month), nobody is "Sotto ritmo": at worst
-  "Lenta".
-- Goals are the monthly goals of Sales (personal, else the one of the role). Setters count
-  appointments set, shown and calls; closers count closes, demos, discoveries and revenue; a full
-  stack counts both. A person is judged on the goal they are furthest behind on.
-- Show-up: demos held / demos due (closers), discoveries held / discoveries due (setters).
+- **Voto basso** (red): average call score under 60, with at least 3 scored calls.
+- **Nessuna demo vinta su N** (red for a period that is over, orange while it runs: a demo of
+  this week may still be open): no demo won with at least 4 demos held.
+- **Chiude poco** (orange): close rate under half the team's, with at least 4 demos held.
+- **Voto sotto la squadra** (orange): average score 10 or more under the team's, with at least 3
+  scored calls.
+- Month view, for a person with a monthly goal in Sales: pace = day of the month / days in the
+  month; ratio = done / (goal × pace); under 0.6 **Sotto ritmo**, under 0.9 **Lenta**, over 1.15
+  **Avanti**. While under 1 is expected, at worst Lenta.
+
+Fewer calls or demos than the minimum: no flag. Flagged people come first, then the lowest
+average score. In the month view someone with a goal stays in the table even with nothing done.
+If Fathom cannot be read, the numbers still show without the scores.
+
+The score of a call is the Fathom evaluation Sales makes. A call counts for the person who
+recorded it, on its Italian day, and only when Sales linked it to a deal (a sales call): the
+others are mostly ad-hoc meetings.
 
 ## Install
 
@@ -87,7 +116,8 @@ CHROME=/path/to/chrome-headless-shell node dev/check.mjs out/   # the real panel
 
 - `src/worker.ts`: login, the Sales calls, the 5-minute refresh, the status bar.
 - `src/shape.ts`: from Sales' answers to what the panel shows (only that).
-- `panel/logic.js`: call states, the rows around now, the team's pace, months, money tiles.
+- `panel/logic.js`: call states, the rows around now, days and periods, the team flags, money
+  tiles and the chart's scale.
 - `panel/keep.js`: the panel state across panel switches (the same file in every plugin of
   this set: change it in one, copy it to all).
 - `dev/mock.js` stands in for Orca and the worker, with invented data.

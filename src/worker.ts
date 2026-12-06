@@ -2,8 +2,8 @@
 // Read-only: it logs in (POST /api/auth/login) and then only reads (GET). It keeps the Sales
 // e-mail and password in Orca's secrets, the session token in memory, and the data in memory.
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { AuthStatus, Home, Lead, Money, Team, Today } from './protocol'
-import { romeDay, statusItem, toLead, toMoney, toTeam, toToday } from './shape.ts'
+import type { AuthStatus, Cash, Home, Lead, Money, Period, Team, Today } from './protocol'
+import { addDays, isDay, periodOf, romeDay, statusItem, toCash, toLead, toMoney, toTeam, toToday } from './shape.ts'
 
 export const API = 'https://sales-api.vvsgrowth.ai'
 const EMAIL_KEY = 'vvs.email'
@@ -76,12 +76,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   let loggingIn: Promise<string> | null = null
   /** Grows on login and logout: an answer for the old account is not kept. */
   let epoch = 0
-  let today: Today | null = null
-  let team: Team | null = null
+  /** Days read, by YYYY-MM-DD (today's also drives the status bar). */
+  const days = new Map<string, Today>()
+  const teams = new Map<string, Team>()
   const money = new Map<string, Money>()
+  let cash: Cash | null = null
   const leads = new Map<string, Lead>()
   /** The money view the panel last asked for: the timer keeps that one fresh. */
   let lastView: string | null = null
+  /** The day and the team period the panel last asked for: the timer keeps them fresh too. */
+  let lastDay: string | null = null
+  let lastPeriod: Period | null = null
   const inFlight = new Map<string, Promise<unknown>>()
 
   // ---------- the account ----------
@@ -201,11 +206,14 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function forget(): Promise<void> {
     epoch++
     token = null
-    today = null
-    team = null
+    days.clear()
+    teams.clear()
     money.clear()
+    cash = null
     leads.clear()
     lastView = null
+    lastDay = null
+    lastPeriod = null
     try {
       await orca.secrets.delete(EMAIL_KEY)
       await orca.secrets.delete(PASSWORD_KEY)
@@ -217,29 +225,52 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   const fresh = (loadedAt: number | undefined, force: boolean) => !force && loadedAt !== undefined && Date.now() - loadedAt < REFRESH_MS
 
-  function loadToday(force: boolean): Promise<Today> {
-    const day = romeDay(Date.now())
-    if (today && today.day === day && fresh(today.loadedAt, force)) return Promise.resolve(today)
-    return once('today', async () => {
+  /** Days kept in memory; team periods too. */
+  const MAX_KEPT = 14
+  function remember<T>(map: Map<string, T>, key: string, value: T): void {
+    map.delete(key)
+    map.set(key, value)
+    while (map.size > MAX_KEPT) map.delete(map.keys().next().value as string)
+  }
+
+  /** The calls of one day; today's also updates the status bar. */
+  function loadDay(day: string, force: boolean): Promise<Today> {
+    const kept = days.get(day)
+    if (kept && fresh(kept.loadedAt, force)) return Promise.resolve(kept)
+    return once('day|' + day, async () => {
       const started = epoch
       const raw = await get('/api/admin/kpi/calendar', { from: day, to: day })
       const t = toToday(raw, day, Date.now())
       if (started === epoch) {
-        today = t
-        await showStatus(t)
+        remember(days, day, t)
+        if (day === romeDay(Date.now())) await showStatus(t)
       }
       return t
     })
   }
 
-  function loadTeam(force: boolean): Promise<Team> {
-    const month = romeDay(Date.now()).slice(0, 7)
-    if (team && team.month === month && fresh(team.loadedAt, force)) return Promise.resolve(team)
-    return once('team', async () => {
+  const loadToday = (force: boolean) => loadDay(romeDay(Date.now()), force)
+
+  function loadTeam(period: Period, force: boolean): Promise<Team> {
+    const key = `${period.kind}|${period.from}`
+    const kept = teams.get(key)
+    if (kept && fresh(kept.loadedAt, force)) return Promise.resolve(kept)
+    return once('team|' + key, async () => {
       const started = epoch
-      const [goals, dashboard] = await Promise.all([get('/api/admin/kpi/monthly-goals', { month }), get('/api/admin/kpi/team', { month })])
-      const t = toTeam(goals, dashboard, month, Date.now())
-      if (started === epoch) team = t
+      const range: Record<string, string> = period.kind === 'month' ? { month: period.from.slice(0, 7) } : { from: period.from, to: period.to }
+      // Fathom keeps the start in UTC: a day more on each side, then each call is put on its Italian day.
+      // The scores are extra: without them the numbers still show.
+      let scoresError: string | null = null
+      const [dashboard, meetings, goals] = await Promise.all([
+        get('/api/admin/kpi/team', range),
+        get('/api/admin/fathom/meetings', { from: addDays(period.from, -1), to: addDays(period.to, 1) }).catch((error) => {
+          scoresError = why(error)
+          return []
+        }),
+        period.kind === 'month' ? get('/api/admin/kpi/monthly-goals', range) : Promise.resolve(null)
+      ])
+      const t = toTeam(dashboard, meetings, goals, period, Date.now(), scoresError)
+      if (started === epoch) remember(teams, key, t)
       return t
     })
   }
@@ -252,6 +283,18 @@ export default function activate(orca: OrcaWorkerApi): void {
       const m = toMoney(await get('/api/admin/kpi/contabilita', { month: view }), view, Date.now())
       if (started === epoch) money.set(view, m)
       return m
+    })
+  }
+
+  /** The cash chart: Sales sends every month whatever the range asked, so one read serves all. */
+  function loadCash(force: boolean): Promise<Cash> {
+    if (cash && fresh(cash.loadedAt, force)) return Promise.resolve(cash)
+    return once('cash', async () => {
+      const started = epoch
+      const month = romeDay(Date.now()).slice(0, 7)
+      const c = toCash(await get('/api/admin/kpi/statistiche', { from: `${month}-01`, to: `${month}-28` }), Date.now())
+      if (started === epoch) cash = c
+      return c
     })
   }
 
@@ -287,15 +330,19 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   async function home(force: boolean): Promise<Home> {
     const auth = await status()
-    if (!auth.loggedIn) return { auth, today: null, team: null, errors: {} }
-    const [t, m] = await Promise.allSettled([loadToday(force), loadTeam(force)])
-    const errors: Home['errors'] = {}
-    if (t.status === 'rejected') errors.today = why(t.reason)
-    if (m.status === 'rejected') errors.team = why(m.reason)
+    if (!auth.loggedIn) return { auth, today: null, error: null }
+    let today: Today | null = null
+    let error: string | null = null
+    try {
+      today = await loadToday(force)
+    } catch (e) {
+      error = why(e)
+      today = days.get(romeDay(Date.now())) ?? null
+    }
     // Logged out on the way (the stored password stopped working).
     const after = await status()
-    if (!after.loggedIn) return { auth: after, today: null, team: null, errors: {} }
-    return { auth, today: t.status === 'fulfilled' ? t.value : today, team: m.status === 'fulfilled' ? m.value : team, errors }
+    if (!after.loggedIn) return { auth: after, today: null, error: null }
+    return { auth, today, error }
   }
 
   // ---------- the status bar ----------
@@ -342,7 +389,25 @@ export default function activate(orca: OrcaWorkerApi): void {
     return result
   })
 
-  serve('home.get', (input) => home(input.fresh === true))
+  serve('home.get', (input) => {
+    // The panel is back on today: the timer stops reading the other day.
+    lastDay = null
+    return home(input.fresh === true)
+  })
+
+  serve('day.get', async (input) => {
+    if (!isDay(input.day)) throw fail('invalid_params', 'Giorno non valido.')
+    lastDay = input.day
+    return loadDay(input.day, input.fresh === true)
+  })
+
+  serve('team.get', async (input) => {
+    if ((input.kind !== 'week' && input.kind !== 'month') || !isDay(input.day)) throw fail('invalid_params', 'Periodo non valido.')
+    lastPeriod = periodOf(input.kind, input.day)
+    return loadTeam(lastPeriod, input.fresh === true)
+  })
+
+  serve('cash.get', (input) => loadCash(input.fresh === true))
 
   serve('money.get', async (input) => {
     if (!isView(input.view)) throw fail('invalid_params', 'Mese non valido.')
@@ -365,11 +430,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     ticking = true
     try {
       if (!(await credentials())) return await showStatus(null)
-      const jobs: Promise<unknown>[] = [loadToday(true), loadTeam(true)]
-      if (lastView) jobs.push(loadMoney(lastView, true))
+      const jobs: Promise<unknown>[] = [loadToday(true), loadTeam(lastPeriod ?? periodOf('week', romeDay(Date.now())), true)]
+      if (lastDay && lastDay !== romeDay(Date.now())) jobs.push(loadDay(lastDay, true))
+      if (lastView) jobs.push(loadMoney(lastView, true), loadCash(true))
       const results = await Promise.allSettled(jobs)
       // Past midnight with no new read: yesterday's count must not stay as "oggi".
-      if (today && today.day !== romeDay(Date.now())) await showStatus(null)
+      if (!days.has(romeDay(Date.now()))) await showStatus(null)
       for (const r of results) if (r.status === 'rejected') orca.log(`refresh: ${why(r.reason)}`)
       orca.panels.post('data.updated', { at: Date.now() })
     } finally {

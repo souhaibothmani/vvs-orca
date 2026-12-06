@@ -2,7 +2,7 @@
 // Invented data only.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { countCalls, htmlToText, romeDay, setterNotesText, statusItem, toCalls, toLead, toMoney, toMs, toMsUtc, toTeam, toToday } from '../src/shape.ts'
+import { addDays, countCalls, htmlToText, isDay, periodOf, romeDay, scoresOf, setterNotesText, statusItem, toCalls, toCash, toLead, toMoney, toMs, toMsUtc, toTeam, toToday } from '../src/shape.ts'
 
 test('date-times: with an offset as sent, without one in Italian time (winter and summer)', () => {
   assert.equal(toMs('2026-12-06T09:00:00+01:00'), Date.UTC(2026, 11, 6, 8, 0))
@@ -139,28 +139,86 @@ test('the lead sheet: only what it shows, never the transcript', () => {
   assert.equal(none.name, null)
 })
 
-test('the team: goals and actuals per person, show-up numbers joined by user id, no e-mails', () => {
-  const goals = {
-    month: '2026-12',
+test('periods and days, as the worker checks them', () => {
+  assert.deepEqual(periodOf('week', '2026-12-06'), { kind: 'week', from: '2026-11-30', to: '2026-12-06' })
+  assert.deepEqual(periodOf('month', '2026-02-14'), { kind: 'month', from: '2026-02-01', to: '2026-02-28' })
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01')
+  assert.ok(isDay('2026-12-06') && !isDay('2026-02-30') && !isDay('2026-12') && !isDay(null))
+})
+
+const fathom = (x) => ({ id: 1, dealId: 11, userId: 1, title: 'Call', score: 80, interesse: 'CALDO', scheduledStartTime: '2026-12-01T10:00:00', ...x })
+
+test('scores: sales calls of the period only, by who recorded them, on their Italian day', () => {
+  const p = periodOf('week', '2026-12-06')
+  const s = scoresOf(
+    [
+      fathom({ score: 80 }),
+      fathom({ score: 60, userId: 2 }),
+      fathom({ score: 90, dealId: null }),
+      fathom({ score: null }),
+      // 23:30 UTC on Sunday is Monday in Italy: next week.
+      fathom({ score: 10, scheduledStartTime: '2026-12-06T23:30:00' }),
+      // 23:30 UTC on the Sunday before is this Monday in Italy.
+      fathom({ score: 50, scheduledStartTime: '2026-11-29T23:30:00' })
+    ],
+    p
+  )
+  assert.deepEqual([s.scored, s.scoreSum], [3, 190])
+  assert.deepEqual(s.byUser.get(1), { scored: 2, scoreSum: 130 })
+  assert.deepEqual(s.byUser.get(2), { scored: 1, scoreSum: 60 })
+})
+
+test('the team: numbers per person, scores joined by user id, goals in the month view, no e-mails', () => {
+  const team = {
+    totals: { apptsSet: 30, apptsSetTotal: 38, won: 4, demosWon: 3, demosHeld: 9, demoNoShows: 1, discosHeld: 5, discoNoShows: 2 },
+    targets: { closes: 20, apptsSet: 140, revenue: 50000 },
     members: [
-      { userId: 1, name: 'Pat Smith', salesRole: 'CLOSER', personal: null, goal: { closes: 6, demos: null, revenue: 0 }, actual: { closes: 1, demos: 3, revenue: 4800 } },
-      { userId: 2, name: 'Sam Lee', salesRole: 'SETTER', personal: null, goal: {}, actual: { apptsSet: 9 } }
+      { userId: 1, name: 'Pat Smith', email: 'pat@example.com', salesRole: 'CLOSER', apptsSet: 0, won: 2, demosWon: 2, demosHeld: 6, demoNoShows: 1, discosHeld: 0, discoNoShows: 0 },
+      { userId: 2, name: 'Sam Lee', email: 'sam@example.com', salesRole: 'SETTER', apptsSet: 9, discosHeld: 5, discoNoShows: 2 }
     ]
   }
-  const team = {
-    totals: { won: 4, apptsSet: 30, apptsSetTotal: 38 },
-    targets: { closes: 20, apptsSet: 140, revenue: 50000 },
-    members: [{ userId: 1, name: 'Pat Smith', email: 'pat@example.com', demosHeld: 3, demoNoShows: 1, discosHeld: 0, discoNoShows: 0 }]
+  const meetings = [fathom({ userId: 1, score: 70 }), fathom({ userId: 1, score: 90 }), fathom({ userId: 9, score: 40 })]
+  const goals = { members: [{ userId: 1, goal: { closes: 6, revenue: 0 }, actual: { closes: 2 } }] }
+  const week = toTeam(team, meetings, null, periodOf('week', '2026-12-06'), 9)
+  assert.ok(!JSON.stringify(week).includes('@'))
+  assert.deepEqual(
+    week.members.map((m) => [m.name, m.role, m.closes, m.demosWon, m.scored, m.scoreSum, m.goal]),
+    [
+      ['Pat Smith', 'CLOSER', 2, 2, 2, 160, null],
+      ['Sam Lee', 'SETTER', 0, 0, 0, 0, null]
+    ]
+  )
+  // The team's average is over the people in the table: someone else's call is left out.
+  assert.deepEqual([week.totals.apptsSet, week.totals.closes, week.totals.scored, week.totals.scoreSum], [38, 4, 2, 160])
+  assert.equal(week.scoresError, null)
+  assert.equal(toTeam(team, [], null, periodOf('week', '2026-12-06'), 9, 'Sales ha risposto 500.').scoresError, 'Sales ha risposto 500.')
+  assert.equal(week.targets, null)
+  const month = toTeam(team, meetings, goals, periodOf('month', '2026-12-06'), 9)
+  assert.equal(month.members[0].goal.closes, 6)
+  assert.equal(month.members[0].goal.revenue, null)
+  assert.equal(month.members[0].actual.closes, 2)
+  assert.equal(month.members[1].goal, null)
+  assert.deepEqual(month.targets, { closes: 20, apptsSet: 140 })
+})
+
+test('cash chart: the months only, acquisition and netto as Statistiche computes them', () => {
+  const raw = {
+    funnel: { renewalList: [{ cliente: 'Acme Srl' }] },
+    cashFlow: {
+      months: [
+        { month: '2026-12', collected: 9300.4, scheduled: 4250, adsSpend: 2000, commissions: 1900, software: 950, activeClients: 5 },
+        { month: '2026-11', collected: 24800, scheduled: 0, adsSpend: 5000, commissions: 3200, software: 900 },
+        { month: 'bad', collected: 1 }
+      ]
+    }
   }
-  const t = toTeam(goals, team, '2026-12', 9)
-  assert.ok(!JSON.stringify(t).includes('@'))
-  assert.equal(t.members[0].goal.closes, 6)
-  assert.equal(t.members[0].goal.revenue, null)
-  assert.equal(t.members[0].demoNoShows, 1)
-  assert.equal(t.members[1].actual.apptsSet, 9)
-  assert.equal(t.members[1].demosHeld, 0)
-  assert.deepEqual(t.totals, { closes: 4, apptsSet: 38 })
-  assert.deepEqual(t.targets, { closes: 20, apptsSet: 140 })
+  const c = toCash(raw, 1)
+  assert.ok(!JSON.stringify(c).includes('Acme'))
+  assert.deepEqual(c.months, [
+    { month: '2026-11', collected: 24800, scheduled: 0, acquisition: 8200, software: 900, netto: 15700 },
+    { month: '2026-12', collected: 9300, scheduled: 4250, acquisition: 3900, software: 950, netto: 4450 }
+  ])
+  assert.deepEqual(toCash({}, 1).months, [])
 })
 
 test('money: sums only; renewals and MRR summed from the lists, the lists dropped', () => {
@@ -192,10 +250,11 @@ test('money: sums only; renewals and MRR summed from the lists, the lists droppe
   assert.deepEqual(m.mrr, { incassato: 1000, daIncassare: 500 })
   assert.equal(m.firmatiCount, 2)
   assert.equal(m.entratoNelMese, 9300)
-  assert.deepEqual(m.cassa, { residuoOggi: 21300, residuoAPagamentiFatti: 14800 })
+  assert.equal(m.fatturato, 12400)
+  assert.ok(!('cassa' in m) && !('netto' in m))
   const all = toMoney({ ...raw, mese: 'totale' }, 'totale', 3)
   assert.equal(all.entratoNelMese, null)
   // A field Sales does not send stays null: its tile is not shown.
   const bare = toMoney({ firmato: 10 }, '2026-12', 3)
-  assert.deepEqual([bare.rinnovi, bare.mrr, bare.cassa, bare.netto], [null, null, null, null])
+  assert.deepEqual([bare.rinnovi, bare.mrr, bare.fatturato], [null, null, null])
 })

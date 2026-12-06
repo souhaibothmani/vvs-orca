@@ -59,6 +59,16 @@ const S = {
   home: null,
   homeError: null,
   loadingHome: false,
+  /** The calls of the chosen day when it is not today (today's come with home.get). */
+  day: null,
+  dayError: null,
+  loadingDay: false,
+  team: null,
+  teamError: null,
+  cash: null,
+  cashError: null,
+  loadingTeam: false,
+  showIdle: false,
   money: null,
   moneyError: null,
   loadingMoney: false,
@@ -72,6 +82,21 @@ const S = {
 /** What a panel switch keeps (keep.js): the screen, the open call (ids only), the month. */
 const view = () => (kept('totale') ? 'totale' : kept('month') || L.monthOf(L.romeDay(Date.now())))
 const openCall = () => kept('open') || null
+const todayDay = () => L.romeDay(Date.now())
+/** The day shown in the first section: today, unless another one was chosen today. */
+const currentDay = () => L.chosenDay(kept('day'), todayDay())
+/** The team period: the week or month kept, else this week. */
+function period() {
+  const k = kept('period')
+  if (k && (k.kind === 'week' || k.kind === 'month') && /^\d{4}-\d\d-\d\d$/.test(k.from || '')) return L.periodOf(k.kind, k.from)
+  return L.periodOf('week', todayDay())
+}
+/** The calls of the shown day, when they are in. */
+function shownDay() {
+  const d = currentDay()
+  if (d === todayDay()) return S.home?.today?.day === d ? S.home.today : null
+  return S.day?.day === d ? S.day : null
+}
 
 function toast(text) {
   const t = h('div', { class: 'toast', role: 'status' }, text)
@@ -116,6 +141,76 @@ async function loadHome(fresh = false) {
     S.loadingHome = false
   }
   if (!S.auth?.loggedIn) return render()
+  render()
+}
+
+let dayAsk = 0
+async function loadDay(fresh = false) {
+  if (!S.auth?.loggedIn) return
+  const d = currentDay()
+  if (d === todayDay()) return loadHome(fresh)
+  const ask = ++dayAsk
+  S.loadingDay = true
+  render()
+  try {
+    const t = await request('day.get', { day: d, fresh })
+    if (ask !== dayAsk) return
+    S.day = t
+    S.dayError = null
+  } catch (e) {
+    if (ask !== dayAsk) return
+    S.dayError = why(e)
+  } finally {
+    if (ask === dayAsk) S.loadingDay = false
+  }
+  render()
+}
+
+function setDay(d) {
+  const today = todayDay()
+  keep('day', d === today ? undefined : { day: d, on: today })
+  keep('all', undefined)
+  S.dayError = null
+  render()
+  void loadDay()
+}
+
+let teamAsk = 0
+async function loadTeam(fresh = false) {
+  if (!S.auth?.loggedIn) return
+  const p = period()
+  const ask = ++teamAsk
+  S.loadingTeam = true
+  render()
+  try {
+    const t = await request('team.get', { kind: p.kind, day: p.from, fresh })
+    if (ask !== teamAsk) return
+    S.team = t
+    S.teamError = null
+  } catch (e) {
+    if (ask !== teamAsk) return
+    S.teamError = why(e)
+  } finally {
+    if (ask === teamAsk) S.loadingTeam = false
+  }
+  render()
+}
+
+function setPeriod(p) {
+  keep('period', { kind: p.kind, from: p.from })
+  S.teamError = null
+  render()
+  void loadTeam()
+}
+
+async function loadCash(fresh = false) {
+  if (!S.auth?.loggedIn) return
+  try {
+    S.cash = await request('cash.get', { fresh })
+    S.cashError = null
+  } catch (e) {
+    S.cashError = why(e)
+  }
   render()
 }
 
@@ -170,7 +265,10 @@ async function loadLead(fresh = false) {
 
 function refreshAll() {
   void loadHome(true)
+  if (currentDay() !== todayDay()) void loadDay(true)
+  void loadTeam(true)
   void loadMoney(true)
+  void loadCash(true)
   if (openCall()) void loadLead(true)
 }
 
@@ -181,6 +279,7 @@ const root = document.getElementById('root')
 let rendered = false
 
 function render() {
+  chartHover = null
   const homeScroll = root.querySelector('#home')?.scrollTop ?? kept('scroll') ?? 0
   const detailScroll = root.querySelector('#dbody')?.scrollTop ?? 0
   const sameLead = root.querySelector('.detail.on')?.dataset.id === openCall()?.id
@@ -220,7 +319,9 @@ function loginScreen() {
       S.login = { email: '', error: null, busy: false }
       render()
       void loadHome()
+      void loadTeam()
       void loadMoney()
+      void loadCash()
     } catch (err) {
       S.login.busy = false
       S.login.error = why(err)
@@ -289,7 +390,7 @@ async function logout() {
   } catch (e) {
     toast(why(e))
   }
-  S.home = S.money = S.lead = null
+  S.home = S.money = S.lead = S.day = S.team = S.cash = null
   keep('open', undefined)
   render()
 }
@@ -304,27 +405,39 @@ function homeScreen() {
 
 function todaySection() {
   const now = Date.now()
-  const today = S.home?.today
-  const err = S.home?.errors?.today || (!S.home && S.homeError)
-  const sec = h('section', { class: 'sec', 'aria-label': 'Oggi' })
-  sec.append(h('div', { class: 'sech' }, h('h3', null, 'Oggi'), today ? h('span', { class: 'n' }, L.todaySummary(today.calls, now)) : null))
+  const today = todayDay()
+  const d = currentDay()
+  const data = shownDay()
+  const err = d === today ? S.home?.error || (!S.home && S.homeError) : S.dayError
+  const sec = h('section', { class: 'sec', 'aria-label': 'Call del giorno' })
+  sec.append(
+    h(
+      'div',
+      { class: 'sech day-h' },
+      h('button', { class: 'iconbtn small', 'aria-label': 'Giorno prima', title: 'Giorno prima', onclick: () => setDay(L.addDays(d, -1)) }, icon('left', 14)),
+      h('h3', null, h('button', { class: 'daytitle', title: d === today ? L.dayTitle(d) : 'Torna a oggi', onclick: () => setDay(today) }, L.dayLabel(d, today))),
+      h('button', { class: 'iconbtn small', 'aria-label': 'Giorno dopo', title: 'Giorno dopo', onclick: () => setDay(L.addDays(d, 1)) }, icon('right', 14)),
+      d !== today ? h('button', { class: 'toggle', onclick: () => setDay(today) }, 'Oggi') : null,
+      data ? h('span', { class: 'n' }, L.todaySummary(data.calls, now)) : null
+    )
+  )
   if (err) sec.append(h('p', { class: 'error' }, err))
-  if (!today) {
-    if (!err) sec.append(h('p', { class: 'muted' }, 'Carico le call di oggi…'))
+  if (!data) {
+    if (!err) sec.append(h('p', { class: 'muted' }, 'Carico le call…'))
     return sec
   }
-  const chips = L.counters(today.counts)
+  const chips = L.counters(data.counts)
   if (chips.length) sec.append(h('div', { class: 'counts' }, chips.map((c) => h('span', { class: 'count' }, h('b', null, c.n), ' ', c.label))))
-  if (!today.calls.length) {
-    sec.append(h('p', { class: 'muted' }, 'Nessuna call di vendita oggi.'))
+  if (!data.calls.length) {
+    sec.append(h('p', { class: 'muted' }, d === today ? 'Nessuna call di vendita oggi.' : 'Nessuna call di vendita in questo giorno.'))
     return sec
   }
   const all = !!kept('all')
-  const win = all ? { rows: today.calls, hidden: 0 } : L.windowRows(today.calls, now)
+  const win = all ? { rows: data.calls, hidden: 0 } : L.windowRows(data.calls, now)
   const list = h('div', { class: 'meetings' })
   for (const c of win.rows) list.append(callRow(c, now))
   sec.append(list)
-  if (today.calls.length > L.ROWS)
+  if (data.calls.length > L.ROWS)
     sec.append(
       h(
         'button',
@@ -368,46 +481,96 @@ function openSheet(c) {
 
 // ----- Team -----
 
+const fmtPct = (v) => (v === null ? '' : `${v}%`)
+
 function teamSection() {
-  const now = Date.now()
-  const team = S.home?.team
-  const err = S.home?.errors?.team
-  const month = team?.month ?? L.monthOf(L.romeDay(now))
+  const today = todayDay()
+  const p = period()
+  const team = S.team && S.team.period.kind === p.kind && S.team.period.from === p.from ? S.team : null
   const sec = h('section', { class: 'sec', 'aria-label': 'Team' })
-  const pace = L.paceOf(month, L.romeDay(now))
-  sec.append(h('div', { class: 'sech' }, h('h3', null, `Team · ${L.monthName(month)}`), h('span', { class: 'n' }, `giorno ${pace.day} di ${pace.days} · ${Math.round(pace.pace * 100)}%`)))
-  if (err) sec.append(h('p', { class: 'error' }, err))
-  if (!team) {
-    if (!err) sec.append(h('p', { class: 'muted' }, 'Carico il team…'))
-    return sec
-  }
-  const today = L.romeDay(now)
-  const squad = L.squadRow(team, today)
-  if (squad) sec.append(personRow({ name: 'Squadra', role: 'obiettivo del team', ...squad }, 'squad'))
-  const { rows, noGoal } = L.teamRows(team, today)
-  for (const r of rows) sec.append(personRow({ ...r, role: L.ROLE_NAME[r.role] ?? r.role }))
-  if (noGoal.length) {
-    sec.append(
+  const pace = L.periodPace(p, today)
+  sec.append(
+    h(
+      'div',
+      { class: 'sech money-h' },
+      h('h3', null, 'Team'),
       h(
         'div',
-        { class: 'nogoal' },
-        h('div', { class: 'nogoal-h' }, rows.length ? `Senza obiettivo per ${L.monthName(month)}` : `Nessuno ha un obiettivo per ${L.monthName(month)}`, h('button', { class: 'linkish', onclick: () => openUrl(TARGETS_URL) }, 'Imposta in Sales', icon('external', 11)))
+        { class: 'seg', role: 'group', 'aria-label': 'Periodo' },
+        ['week', 'month'].map((kind) =>
+          h('button', { class: 'toggle' + (p.kind === kind ? ' on' : ''), 'aria-pressed': p.kind === kind ? 'true' : 'false', onclick: () => p.kind !== kind && setPeriod(L.periodOf(kind, today >= p.from && today <= p.to ? today : p.from)) }, kind === 'week' ? 'Settimana' : 'Mese')
+        )
+      )
+    ),
+    h(
+      'div',
+      { class: 'period-nav' },
+      h('button', { class: 'iconbtn small', 'aria-label': 'Periodo prima', title: 'Periodo prima', onclick: () => setPeriod(L.shiftPeriod(p, -1)) }, icon('left', 14)),
+      h('span', { class: 'month' }, L.periodLabel(p)),
+      h('button', { class: 'iconbtn small', 'aria-label': 'Periodo dopo', title: 'Periodo dopo', onclick: () => setPeriod(L.shiftPeriod(p, 1)) }, icon('right', 14)),
+      pace.pace > 0 && pace.pace < 1 ? h('span', { class: 'n' }, `giorno ${pace.day} di ${pace.days}`) : null
+    )
+  )
+  if (S.teamError && !S.loadingTeam) sec.append(h('p', { class: 'error' }, S.teamError))
+  if (!team) {
+    if (!S.teamError || S.loadingTeam) sec.append(h('p', { class: 'muted' }, 'Carico il team…'))
+    return sec
+  }
+  const v = L.teamView(team, today)
+  if (team.scoresError) sec.append(h('p', { class: 'error' }, `Voti Fathom non letti: ${team.scoresError}`))
+  if (v.summary) sec.append(h('div', { class: 'summary' }, h('b', null, 'Squadra '), v.summary))
+  const squad = L.squadRow(team, today)
+  if (squad) sec.append(h('div', { class: 'squad' }, h('span', { class: `pill ${squad.level === 'ok' || squad.level === 'ahead' ? 'good' : squad.level}` }, squad.pill), ' ', squad.text))
+  if (v.rows.length) {
+    const grid = h('div', { class: 'kpi', role: 'table', 'aria-label': 'Numeri del team' })
+    grid.append(
+      h(
+        'div',
+        { class: 'kpi-row kpi-head', role: 'row' },
+        h('span', { role: 'columnheader' }, ''),
+        ...[
+          ['Fiss.', 'Appuntamenti fissati'],
+          ['Demo', 'Demo fatte'],
+          ['Chiu.', 'Chiusure (rinnovi compresi)'],
+          ['Show', 'Show-up: discovery per i setter, demo per gli altri'],
+          ['% chiu.', 'Percentuale di chiusura: demo vinte su demo fatte'],
+          ['Voto', 'Media valutazione Fathom delle call di vendita /100']
+        ].map(([t, title]) => h('span', { role: 'columnheader', title }, t))
       )
     )
-    for (const r of noGoal) sec.append(personRow({ ...r, role: L.ROLE_NAME[r.role] ?? r.role }, 'plain'))
+    for (const r of v.rows) grid.append(kpiRow(r))
+    sec.append(grid)
+  } else sec.append(h('p', { class: 'muted' }, 'Nessuna attività in questo periodo.'))
+  if (v.idle.length) {
+    sec.append(
+      h(
+        'button',
+        { class: 'more idle', 'aria-expanded': S.showIdle ? 'true' : 'false', onclick: () => ((S.showIdle = !S.showIdle), render()) },
+        `Senza attività (${v.idle.length}) ${S.showIdle ? '▴' : '▾'}`
+      )
+    )
+    if (S.showIdle) sec.append(h('div', { class: 'idle-list' }, v.idle.map((m) => `${m.name} (${L.ROLE_NAME[m.role] ?? m.role})`).join(' · ')))
   }
-  if (!rows.length && !noGoal.length && !squad) sec.append(h('p', { class: 'muted' }, 'Nessuno nel team questo mese.'))
   return sec
 }
 
-function personRow(r, kind) {
+function kpiRow(r) {
+  const score = r.avg === null ? h('span', { class: 'num dim', role: 'cell' }, '') : h('span', { class: `num score-c ${L.teamScoreClass(r.avg)}`, role: 'cell', title: `${r.scored} call valutate` }, r.avg)
   return h(
     'div',
-    { class: 'person' + (kind ? ` ${kind}` : '') },
-    h('div', { class: 'nm' }, r.name, r.role ? h('span', { class: 'role' }, r.role) : null),
-    r.pill ? h('span', { class: `pill ${r.level === 'ahead' ? 'good' : r.level === 'ok' ? 'good' : r.level}` }, r.pill) : h('span'),
-    h('div', { class: 'why' }, r.why),
-    r.pill ? h('div', { class: 'pace', title: 'La riga chiara è dove dovrebbe essere oggi' }, h('i', { class: r.level, style: { width: `${Math.round(r.fill * 1000) / 10}%` } }), h('u', { style: { left: `${Math.round(r.marker * 1000) / 10}%` } })) : null
+    { class: 'kpi-row' + (r.flag ? ` flag-${r.flag.level}` : ''), role: 'row' },
+    h(
+      'span',
+      { class: 'who', role: 'cell' },
+      h('span', { class: 'nm' }, r.name),
+      h('span', { class: 'role' }, L.ROLE_NAME[r.role] ?? r.role, r.flag ? h('span', { class: `flag ${r.flag.level}` }, ' · ', r.flag.text) : null)
+    ),
+    h('span', { class: 'num', role: 'cell' }, r.apptsSet),
+    h('span', { class: 'num', role: 'cell' }, r.demosHeld),
+    h('span', { class: 'num', role: 'cell' }, r.closes),
+    h('span', { class: 'num', role: 'cell' }, fmtPct(r.show)),
+    h('span', { class: 'num', role: 'cell' }, r.rate === null ? '' : `${Math.round(r.rate * 100)}%`),
+    score
   )
 }
 
@@ -465,8 +628,133 @@ function moneySection() {
         )
       )
   }
+  sec.append(cashChart(total ? L.monthOf(todayDay()) : month, total))
   sec.append(h('button', { class: 'link', onclick: () => openUrl(STATS_URL) }, 'Apri Statistiche', icon('external', 13)))
   return sec
+}
+
+// ----- the cash chart -----
+
+const SVG = 'http://www.w3.org/2000/svg'
+function svgEl(tag, attrs, ...children) {
+  const el = document.createElementNS(SVG, tag)
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== undefined && v !== null) el.setAttribute(k, String(v))
+  for (const c of children) if (c) el.append(c instanceof Node ? c : document.createTextNode(String(c)))
+  return el
+}
+
+/** Which month the pointer or the keyboard is on (a redraw drops it, with the tip). */
+let chartHover = null
+
+/**
+ * "Andamento della cassa": the 6 months ending at `end`. Per month a green bar (collected, with
+ * the part still due dotted on top), then acquisition cost, software and netto. Hover or focus a
+ * month for its numbers; click it to choose that month above.
+ */
+function cashChart(end, total) {
+  const box = h('div', { class: 'chart' }, h('div', { class: 'chart-h' }, 'Andamento della cassa', h('span', null, ' · ultimi 6 mesi')))
+  if (S.cashError && !S.cash) {
+    box.append(h('p', { class: 'error' }, S.cashError))
+    return box
+  }
+  if (!S.cash) {
+    box.append(h('p', { class: 'muted' }, 'Carico il grafico…'))
+    return box
+  }
+  if (!S.cash.months.length) {
+    box.append(h('p', { class: 'muted' }, 'Nessun dato di cassa da Sales.'))
+    return box
+  }
+  const rows = L.cashWindow(S.cash.months, end)
+  const { top, bottom, ticks } = L.chartScale(rows)
+  const W = 332
+  const H = 168
+  const left = 34
+  const right = 4
+  const plotTop = 8
+  const plotBottom = H - 20
+  const y = (v) => plotTop + ((top - v) / (top - bottom)) * (plotBottom - plotTop)
+  const groupW = (W - left - right) / rows.length
+  const barW = Math.min(9, (groupW - 8) / 4)
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart-svg', role: 'group', 'aria-label': 'Andamento della cassa negli ultimi 6 mesi' })
+  svg.append(
+    svgEl('defs', null, svgEl('pattern', { id: 'due', width: 4, height: 4, patternUnits: 'userSpaceOnUse' }, svgEl('rect', { width: 4, height: 4, class: 'due-bg' }), svgEl('circle', { cx: 2, cy: 2, r: 0.9, class: 'due-dot' })))
+  )
+  for (const t of ticks) {
+    svg.append(svgEl('line', { x1: left, x2: W - right, y1: y(t), y2: y(t), class: t === 0 ? 'axis zero' : 'axis' }))
+    svg.append(svgEl('text', { x: left - 4, y: y(t) + 3, class: 'tick', 'text-anchor': 'end' }, L.shortEuro(t)))
+  }
+  const bar = (x, from, to, cls) => {
+    const a = y(Math.max(from, to))
+    const b = y(Math.min(from, to))
+    return svgEl('rect', { x, y: a, width: barW, height: Math.max(b - a, to === from ? 0 : 0.8), class: cls, rx: 1 })
+  }
+  rows.forEach((r, i) => {
+    const g0 = left + i * groupW
+    const x0 = g0 + (groupW - barW * 4 - 3) / 2
+    const on = !total && r.month === end
+    const g = svgEl('g', { class: 'month' + (on ? ' on' : '') + (total ? ' all' : '') })
+    g.append(bar(x0, 0, r.collected, 'b-in'))
+    if (r.scheduled > 0) g.append(bar(x0, r.collected, r.collected + r.scheduled, 'b-due'))
+    g.append(bar(x0 + barW + 1, 0, r.acquisition, 'b-acq'))
+    g.append(bar(x0 + 2 * (barW + 1), 0, r.software, 'b-sw'))
+    g.append(bar(x0 + 3 * (barW + 1), 0, r.netto, 'b-net'))
+    g.append(svgEl('text', { x: g0 + groupW / 2, y: H - 6, class: 'tick' + (on ? ' on' : ''), 'text-anchor': 'middle' }, L.monthTick(r.month, i)))
+    // The whole column answers the pointer and the keyboard.
+    const hit = svgEl('rect', { x: g0, y: plotTop, width: groupW, height: H - plotTop, class: 'hit', tabindex: 0, role: 'button', 'aria-label': `${L.monthLabel(r.month)}: ${tipText(r)}` })
+    const col = { from: g0 / W, to: (g0 + groupW) / W }
+    hit.addEventListener('mouseenter', () => showTip(box, r, col))
+    hit.addEventListener('focus', () => showTip(box, r, col))
+    hit.addEventListener('mouseleave', () => hideTip(box))
+    hit.addEventListener('blur', () => hideTip(box))
+    const choose = () => {
+      chartHover = null
+      keep('totale', undefined)
+      keep('month', r.month)
+      void loadMoney()
+    }
+    hit.addEventListener('click', choose)
+    hit.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        choose()
+      }
+    })
+    g.append(hit)
+    svg.append(g)
+  })
+  box.append(h('div', { class: 'chart-plot' }, svg))
+  box.append(
+    h(
+      'div',
+      { class: 'legend' },
+      L.SERIES.map((x) => h('span', null, h('i', { class: `sw-${x.key}` }), x.label))
+    )
+  )
+  return box
+}
+
+const tipText = (r) => L.SERIES.map((x) => `${x.label} ${L.euro(r[x.key])}`).join(', ')
+
+/** Beside the month's column (left of it in the right half, right of it in the left half), so its bars stay in view. */
+function showTip(box, r, col) {
+  chartHover = { month: r.month, col }
+  hideTip(box, true)
+  const tip = h(
+    'div',
+    { class: 'tip', role: 'tooltip' },
+    h('b', null, L.monthLabel(r.month)),
+    L.SERIES.map((sr) => h('div', { class: 'tip-row' }, h('i', { class: `sw-${sr.key}` }), h('span', null, sr.label), h('span', { class: 'tip-v' }, L.euro(r[sr.key]))))
+  )
+  // As shares of the drawing's width, so it follows the chart when the panel is resized.
+  if (col.from + col.to > 1) tip.style.left = `max(0px, calc(${(col.from * 100).toFixed(2)}% - 172px))`
+  else tip.style.left = `min(calc(100% - 170px), calc(${(col.to * 100).toFixed(2)}% + 2px))`
+  box.querySelector('.chart-plot')?.append(tip)
+}
+
+function hideTip(box, keepHover) {
+  if (!keepHover) chartHover = null
+  box.querySelectorAll('.tip').forEach((t) => t.remove())
 }
 
 // ----- the lead sheet -----
@@ -481,7 +769,7 @@ function closeSheet() {
 
 function detailScreen(open) {
   const now = Date.now()
-  const call = S.home?.today?.calls.find((c) => c.id === open.id) || null
+  const call = shownDay()?.calls.find((c) => c.id === open.id) || S.home?.today?.calls.find((c) => c.id === open.id) || null
   const lead = S.lead && (S.lead.contactId === (open.contactId ?? null) || (!open.contactId && S.lead.dealId === open.dealId)) ? S.lead : null
   const title = call ? `${L.TAG[call.type]} · ${call.time}` : 'Lead'
   const head = h(
@@ -631,18 +919,30 @@ function historySection(lead, now) {
 
 orca.plugin.on('data.updated', () => {
   void loadHome()
+  if (currentDay() !== todayDay()) void loadDay()
+  void loadTeam()
   void loadMoney()
+  void loadCash()
 })
 orca.plugin.on('auth.changed', (auth) => {
   S.auth = auth
   if (!auth?.loggedIn) {
-    S.home = S.money = S.lead = null
+    S.home = S.money = S.lead = S.day = S.team = S.cash = null
     keep('open', undefined)
   }
   render()
 })
 // The states and "aggiornato N min fa" move with the clock, with no new read.
+let seenDay = todayDay()
 setInterval(() => {
+  // Past midnight: "Oggi" is the new day (a day chosen yesterday is dropped by chosenDay).
+  if (todayDay() !== seenDay) {
+    seenDay = todayDay()
+    void loadHome()
+    void loadTeam()
+    void loadMoney()
+    void loadCash()
+  }
   if (document.visibilityState === 'visible' && !document.activeElement?.matches?.('input')) render()
 }, 60_000)
 document.addEventListener('keydown', (e) => {
@@ -655,6 +955,9 @@ await loadAuth()
 render()
 if (S.auth?.loggedIn) {
   void loadHome()
+  if (currentDay() !== todayDay()) void loadDay()
+  void loadTeam()
   void loadMoney()
+  void loadCash()
   if (openCall()) void loadLead()
 }
