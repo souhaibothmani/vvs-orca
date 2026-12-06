@@ -239,8 +239,19 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (kept && fresh(kept.loadedAt, force)) return Promise.resolve(kept)
     return once('day|' + day, async () => {
       const started = epoch
-      const raw = await get('/api/admin/kpi/calendar', { from: day, to: day })
-      const t = toToday(raw, day, Date.now())
+      // One Fathom list for the whole day (a day more on each side: Sales keeps its times in UTC).
+      let evaluationsError: string | null = null
+      const [raw, meetings] = await Promise.all([
+        get('/api/admin/kpi/calendar', { from: day, to: day }),
+        // A day still to come has no recordings yet.
+        day > romeDay(Date.now())
+          ? Promise.resolve([])
+          : get('/api/admin/fathom/meetings', { from: addDays(day, -1), to: addDays(day, 1) }).catch((error) => {
+              evaluationsError = why(error)
+              return []
+            })
+      ])
+      const t = toToday(raw, day, Date.now(), meetings, evaluationsError)
       if (started === epoch) {
         remember(days, day, t)
         if (day === romeDay(Date.now())) await showStatus(t)

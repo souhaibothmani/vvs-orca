@@ -417,10 +417,21 @@ function todaySection() {
       h('button', { class: 'iconbtn small', 'aria-label': 'Giorno prima', title: 'Giorno prima', onclick: () => setDay(L.addDays(d, -1)) }, icon('left', 14)),
       h('h3', null, h('button', { class: 'daytitle', title: d === today ? L.dayTitle(d) : 'Torna a oggi', onclick: () => setDay(today) }, L.dayLabel(d, today))),
       h('button', { class: 'iconbtn small', 'aria-label': 'Giorno dopo', title: 'Giorno dopo', onclick: () => setDay(L.addDays(d, 1)) }, icon('right', 14)),
-      d !== today ? h('button', { class: 'toggle', onclick: () => setDay(today) }, 'Oggi') : null,
-      data ? h('span', { class: 'n' }, L.todaySummary(data.calls, now)) : null
+      d !== today ? h('button', { class: 'toggle', onclick: () => setDay(today) }, 'Oggi') : null
     )
   )
+  if (data) {
+    const score = L.dayScore(data.calls)
+    sec.append(
+      h(
+        'div',
+        { class: 'day-sub' },
+        h('span', null, L.todaySummary(data.calls, now)),
+        score ? h('span', null, ' · voto medio ', h('span', { class: `vpill ${L.teamScoreClass(score.avg)}` }, score.avg), ` su ${score.n} call`) : null
+      )
+    )
+    if (data.evaluationsError) sec.append(h('p', { class: 'error' }, `Valutazioni Fathom non lette: ${data.evaluationsError}`))
+  }
   if (err) sec.append(h('p', { class: 'error' }, err))
   if (!data) {
     if (!err) sec.append(h('p', { class: 'muted' }, 'Carico le call…'))
@@ -467,7 +478,21 @@ function callRow(c, now) {
     h('span', { class: 'h' }, c.time),
     h('span', { class: `tag ${c.type.toLowerCase()}` }, L.TAG[c.type]),
     h('span', { class: 'who' }, c.leadName, h('small', null, [by, c.calendarName && !by ? c.calendarName : null].filter(Boolean).join(' · ') || 'nessuno assegnato')),
+    evalCell(c.evaluation),
     h('span', { class: `state ${state}`, title: L.STATE_NAME[state], 'aria-label': L.STATE_NAME[state] })
+  )
+}
+
+/** The Fathom score and temperature of a call; an empty cell keeps the rows aligned. */
+function evalCell(e) {
+  if (!e) return h('span', { class: 'ev' })
+  const temp = L.tempLabel(e.interesse)
+  return h(
+    'span',
+    { class: 'ev', title: `Valutazione Fathom: ${e.score}/100${temp ? `, ${temp.toLowerCase()}` : ''}` },
+    temp ? h('span', { class: `ttag ${L.tempClass(temp)}` }, temp) : null,
+    // One call's score as Sales colours it (the lead sheet does the same); averages use the team rule.
+    h('span', { class: `vpill ${L.scoreClass(e.score)}` }, e.score)
   )
 }
 
@@ -481,7 +506,6 @@ function openSheet(c) {
 
 // ----- Team -----
 
-const fmtPct = (v) => (v === null ? '' : `${v}%`)
 
 function teamSection() {
   const today = todayDay()
@@ -518,29 +542,10 @@ function teamSection() {
   }
   const v = L.teamView(team, today)
   if (team.scoresError) sec.append(h('p', { class: 'error' }, `Voti Fathom non letti: ${team.scoresError}`))
-  if (v.summary) sec.append(h('div', { class: 'summary' }, h('b', null, 'Squadra '), v.summary))
   const squad = L.squadRow(team, today)
   if (squad) sec.append(h('div', { class: 'squad' }, h('span', { class: `pill ${squad.level === 'ok' || squad.level === 'ahead' ? 'good' : squad.level}` }, squad.pill), ' ', squad.text))
-  if (v.rows.length) {
-    const grid = h('div', { class: 'kpi', role: 'table', 'aria-label': 'Numeri del team' })
-    grid.append(
-      h(
-        'div',
-        { class: 'kpi-row kpi-head', role: 'row' },
-        h('span', { role: 'columnheader' }, ''),
-        ...[
-          ['Fiss.', 'Appuntamenti fissati'],
-          ['Demo', 'Demo fatte'],
-          ['Chiu.', 'Chiusure (rinnovi compresi)'],
-          ['Show', 'Show-up: discovery per i setter, demo per gli altri'],
-          ['% chiu.', 'Percentuale di chiusura: demo vinte su demo fatte'],
-          ['Voto', 'Media valutazione Fathom delle call di vendita /100']
-        ].map(([t, title]) => h('span', { role: 'columnheader', title }, t))
-      )
-    )
-    for (const r of v.rows) grid.append(kpiRow(r))
-    sec.append(grid)
-  } else sec.append(h('p', { class: 'muted' }, 'Nessuna attività in questo periodo.'))
+  if (v.squad || v.rows.length) sec.append(teamTable(v))
+  if (!v.rows.length) sec.append(h('p', { class: 'muted' }, 'Nessuna attività in questo periodo.'))
   if (v.idle.length) {
     sec.append(
       h(
@@ -554,24 +559,56 @@ function teamSection() {
   return sec
 }
 
-function kpiRow(r) {
-  const score = r.avg === null ? h('span', { class: 'num dim', role: 'cell' }, '') : h('span', { class: `num score-c ${L.teamScoreClass(r.avg)}`, role: 'cell', title: `${r.scored} call valutate` }, r.avg)
+/** The team as a table: the Squadra row first, then one row per person. */
+function teamTable(v) {
+  const head = h(
+    'tr',
+    null,
+    h('th', { scope: 'col', class: 'who' }, 'Nome'),
+    L.TEAM_COLUMNS.map((c) => h('th', { scope: 'col', class: 'num', title: c.title }, c.head))
+  )
+  const body = h('tbody')
+  if (v.squad)
+    body.append(
+      h(
+        'tr',
+        { class: 'squad-row' },
+        h('th', { scope: 'row', class: 'who' }, h('span', { class: 'nm' }, 'Squadra'), h('span', { class: 'role' }, v.squad.note)),
+        L.TEAM_COLUMNS.map((c) => numCell(c.key, v.squad))
+      )
+    )
+  for (const r of v.rows)
+    body.append(
+      h(
+        'tr',
+        { class: r.flag ? `flag-${r.flag.level}` : null },
+        h(
+          'th',
+          { scope: 'row', class: 'who' },
+          h('span', { class: 'nm', title: r.name }, r.name),
+          h('span', { class: 'role' }, L.ROLE_NAME[r.role] ?? r.role, r.flag ? h('span', { class: `flag ${r.flag.level}` }, ' · ', r.flag.text) : null)
+        ),
+        L.TEAM_COLUMNS.map((c) => numCell(c.key, r))
+      )
+    )
   return h(
     'div',
-    { class: 'kpi-row' + (r.flag ? ` flag-${r.flag.level}` : ''), role: 'row' },
+    { class: 'kpi-wrap' },
     h(
-      'span',
-      { class: 'who', role: 'cell' },
-      h('span', { class: 'nm' }, r.name),
-      h('span', { class: 'role' }, L.ROLE_NAME[r.role] ?? r.role, r.flag ? h('span', { class: `flag ${r.flag.level}` }, ' · ', r.flag.text) : null)
-    ),
-    h('span', { class: 'num', role: 'cell' }, r.apptsSet),
-    h('span', { class: 'num', role: 'cell' }, r.demosHeld),
-    h('span', { class: 'num', role: 'cell' }, r.closes),
-    h('span', { class: 'num', role: 'cell' }, fmtPct(r.show)),
-    h('span', { class: 'num', role: 'cell' }, r.rate === null ? '' : `${Math.round(r.rate * 100)}%`),
-    score
+      'table',
+      { class: 'kpi-table', 'aria-label': 'Numeri del team' },
+      h('colgroup', null, h('col', { class: 'c-who' }), L.TEAM_COLUMNS.map(() => h('col', { class: 'c-num' }))),
+      h('thead', null, head),
+      body
+    )
   )
+}
+
+function numCell(key, row) {
+  const text = L.cellText(key, row)
+  if (text === null) return h('td', { class: 'num empty', 'aria-label': 'nessun dato' }, '–')
+  if (key === 'avg') return h('td', { class: 'num' }, h('span', { class: `vpill ${L.teamScoreClass(row.avg)}`, title: row.scored ? `${row.scored} call valutate` : null }, text))
+  return h('td', { class: 'num' }, text)
 }
 
 // ----- Soldi -----

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "vvs-orca",
   "name": "VVS",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "VVS Sales in the Orca sidebar, read-only: today's calls with the lead sheet, the team against its monthly goals, and the month's money.",
   "engines": {
     "orca": ">=1.4.274"

@@ -33,7 +33,11 @@ import {
   showUpOf,
   squadRow,
   teamScoreClass,
-  teamSummary,
+  squadNumbers,
+  cellText,
+  dayScore,
+  tempLabel,
+  TEAM_COLUMNS,
   teamView,
   tempClass,
   todaySummary,
@@ -219,8 +223,29 @@ test('team view: flagged first, then by score; no activity folded', () => {
     ['Alex Ford', 'Jo Ray']
   )
   assert.equal(v.rows[3].show, 75)
-  assert.equal(v.summary, '9 fissati · 18 demo · 0 chiusure · show-up demo 100% · chiusura 33% · voto medio 75/100 su 15 call')
-  assert.equal(teamSummary(stats({ apptsSet: 1, closes: 1 })), '1 fissato · 0 demo · 1 chiusura · nessuna call valutata')
+  assert.deepEqual(v.squad, { apptsSet: 9, demosHeld: 18, closes: 0, show: 100, rate: 1 / 3, avg: 75, note: 'su 15 call valutate' })
+  assert.equal(squadNumbers(stats({ apptsSet: 1 })).note, 'nessuna call valutata')
+  assert.equal(squadNumbers(stats({ scored: 1, scoreSum: 70 })).note, 'su 1 call valutata')
+})
+
+test('table cells: percentages, empty values as null (a dash), short headers', () => {
+  const row = { apptsSet: 0, demosHeld: 4, closes: 1, show: 75, rate: 0.25, avg: null }
+  assert.deepEqual(
+    TEAM_COLUMNS.map((c) => cellText(c.key, row)),
+    ['0', '4', '1', '75%', '25%', null]
+  )
+  assert.deepEqual(
+    TEAM_COLUMNS.map((c) => c.head),
+    ['Fiss', 'Demo', 'Chiu', 'Show', '%Chiu', 'Voto']
+  )
+  assert.ok(TEAM_COLUMNS.every((c) => c.title.length > c.head.length))
+})
+
+test('the day score: over the calls with an evaluation only', () => {
+  const calls = [{ evaluation: { score: 82, interesse: 'CALDO' } }, { evaluation: null }, { evaluation: { score: 59, interesse: null } }]
+  assert.deepEqual(dayScore(calls), { avg: 71, n: 2, text: 'voto medio 71 su 2 call' })
+  assert.equal(dayScore([{ evaluation: null }]), null)
+  assert.deepEqual([tempLabel('caldo'), tempLabel('Freddo'), tempLabel('boh'), tempLabel(null)], ['CALDO', 'FREDDO', null, null])
 })
 
 test('a setter who only calls is active; a goal with nothing done stays in the month table', () => {

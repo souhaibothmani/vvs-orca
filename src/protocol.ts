@@ -32,6 +32,8 @@ export type Call = {
   /** The call did not happen (Sales decides it 2 hours after the start, or the closer marked it). */
   noShow: boolean
   previousCall: PrevCall | null
+  /** The Fathom evaluation of this call, when one was recorded and scored. */
+  evaluation: { score: number; interesse: string | null } | null
 }
 
 export type Counts = Record<CallType, number>
@@ -42,6 +44,8 @@ export type Today = {
   calls: Call[]
   counts: Counts
   total: number
+  /** Why the evaluations could not be read (the calls still show), else null. */
+  evaluationsError: string | null
   loadedAt: number
 }
 

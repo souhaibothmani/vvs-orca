@@ -49,7 +49,9 @@ function fakeSales() {
     if (u.pathname === '/api/admin/fathom/meetings')
       return json([
         { id: 1, dealId: 5, userId: 1, score: 70, scheduledStartTime: u.searchParams.get('from') + 'T12:00:00', title: 'Call with Robin Vale', sintesi: 'secret summary' },
-        { id: 2, dealId: null, userId: 1, score: 10, scheduledStartTime: u.searchParams.get('from') + 'T12:00:00' }
+        { id: 2, dealId: null, userId: 1, score: 10, scheduledStartTime: u.searchParams.get('from') + 'T12:00:00' },
+        // The recording of call e1 (deal 11, 09:00 in Italy = 08:00 UTC), on the day asked for.
+        { id: 3, dealId: 11, userId: 1, score: 84, interesse: 'caldo', scheduledStartTime: '2026-12-06T08:03:00', title: 'Call with Robin Vale', sintesi: 'secret summary' }
       ])
     if (u.pathname === '/api/admin/kpi/statistiche') return json({ funnel: { renewalList: [{ cliente: 'Acme' }] }, cashFlow: { months: [{ month: '2026-11', collected: 100, scheduled: 10, adsSpend: 20, commissions: 5, software: 3 }] } })
     if (u.pathname === '/api/admin/kpi/contabilita') return json({ mese: u.searchParams.get('month'), firmato: 1000, firmati: [{ cliente: 'Acme', importo: 1000, rinnovo: false }], netto: 400, costi: { quoteSoci: 100 }, cassa: { residuoOggi: 300, residuoAPagamentiFatti: 200 } })
@@ -146,17 +148,36 @@ test('home: today without INTERNAL and the status bar; only GETs, a bearer, no w
   await o.ask('home.get', {})
   assert.equal(calls.length, 0)
   await o.ask('home.get', { fresh: true })
-  assert.equal(calls.length, 1)
+  // The calendar and the day's Fathom list.
+  assert.deepEqual(calls.map((c) => c.path).sort(), ['/api/admin/fathom/meetings', '/api/admin/kpi/calendar'])
 })
 
 test('another day: its own calls; the status bar stays on today', async () => {
   const o = await loggedIn()
   const bars = o.bar.length
+  // The day of the fake calendar's calls: e1 gets its evaluation, and nothing else of Fathom.
+  const dec6 = await o.ask('day.get', { day: '2026-12-06' })
+  assert.deepEqual(dec6.calls.map((c) => c.evaluation), [{ score: 84, interesse: 'CALDO' }, null])
+  assert.ok(!JSON.stringify(dec6).includes('secret summary') && !JSON.stringify(dec6).includes('Call with Robin Vale'))
+  // Fathom down: the calls still come, and say why the scores are missing.
+  sales.status['/api/admin/fathom/meetings'] = 503
+  const down = await o.ask('day.get', { day: '2026-12-05' })
+  assert.equal(down.calls.length, 2)
+  assert.match(down.evaluationsError, /503/)
+  delete sales.status['/api/admin/fathom/meetings']
+  calls.length = 0
   const day = await o.ask('day.get', { day: '2026-01-15' })
   assert.equal(day.day, '2026-01-15')
-  assert.deepEqual(calls.at(-1).query, { from: '2026-01-15', to: '2026-01-15' })
+  // One calendar read and one Fathom list for the whole day (a day more on each side), no more.
+  assert.deepEqual(calls.filter((c) => c.path === '/api/admin/kpi/calendar').map((c) => c.query), [{ from: '2026-01-15', to: '2026-01-15' }])
+  assert.deepEqual(calls.filter((c) => c.path.startsWith('/api/admin/fathom')).map((c) => [c.path, c.query]), [['/api/admin/fathom/meetings', { from: '2026-01-14', to: '2026-01-16' }]])
+  assert.equal(day.evaluationsError, null)
   assert.equal(o.bar.length, bars)
   await assert.rejects(o.ask('day.get', { day: '2026-02-30' }), (e) => e.code === 'invalid_params')
+  // A day still to come: no Fathom read.
+  calls.length = 0
+  await o.ask('day.get', { day: '2099-01-01' })
+  assert.ok(!calls.some((c) => c.path.startsWith('/api/admin/fathom')))
 })
 
 test('team: a week by from/to, a month with its goals; scores of sales calls only', async () => {

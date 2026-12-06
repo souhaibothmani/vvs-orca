@@ -255,7 +255,7 @@ input:focus-visible {
 }
 .meet {
   display: grid;
-  grid-template-columns: 42px 42px 1fr auto;
+  grid-template-columns: 42px 42px minmax(0, 1fr) 84px auto;
   gap: 8px;
   align-items: center;
   width: 100%;
@@ -874,81 +874,120 @@ input:focus-visible {
   margin: -4px 0 6px;
   text-align: right;
 }
-.summary {
-  font-size: 12px;
-  color: var(--muted);
-  background: var(--raise);
-  border-radius: 7px;
-  padding: 7px 9px;
-  margin-bottom: 6px;
-  line-height: 1.45;
-}
-.summary b {
-  color: var(--gold);
-}
 .squad {
   font-size: 12px;
   color: var(--muted);
   margin-bottom: 6px;
 }
-.kpi {
-  display: grid;
+/* The team table: a real grid, as wide as it is useful (a wide panel does not spread the numbers). */
+:root {
+  --grid: color-mix(in srgb, var(--line) 85%, transparent);
+}
+.kpi-wrap {
+  max-width: 720px;
+}
+.kpi-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
-.kpi-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 28px 30px 28px 36px 42px 30px;
-  gap: 4px;
-  align-items: center;
-  padding: 6px 0;
-  border-top: 1px solid var(--line);
-  font-size: 12.5px;
+.kpi-table col.c-num {
+  width: 38px;
 }
-.kpi-row.kpi-head {
-  border-top: 0;
-  padding: 2px 0 4px;
-  font-size: 10px;
+.kpi-table th,
+.kpi-table td {
+  padding: 5px 3px;
+  border-bottom: 1px solid var(--grid);
+  vertical-align: middle;
+}
+.kpi-table th + th,
+.kpi-table th + td,
+.kpi-table td + td {
+  border-left: 1px solid var(--grid);
+}
+.kpi-table thead th {
+  font-size: 9px;
   font-weight: 700;
   color: var(--muted);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.kpi-row.kpi-head span {
-  text-align: right;
+  letter-spacing: 0;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--muted);
   cursor: help;
+  padding-top: 2px;
 }
-.kpi-row .who {
+.kpi-table thead th.who {
+  cursor: default;
+}
+.kpi-table .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.kpi-table .who {
+  text-align: left;
+  font-weight: inherit;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
 }
-.kpi-row .nm {
+.kpi-table tbody .who {
+  padding-left: 2px;
+}
+.kpi-table .nm {
+  display: block;
   font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.kpi-row .role {
+.kpi-table .role {
+  display: block;
   font-size: 10.5px;
   color: var(--muted);
+  font-weight: 500;
+  line-height: 1.3;
 }
-.kpi-row .num {
-  text-align: right;
-}
-.kpi-row .num.dim {
+.kpi-table td.empty {
   color: var(--muted);
+  opacity: 0.6;
 }
-.score-c.good {
+.kpi-table tbody tr:nth-child(even):not(.squad-row) {
+  background: color-mix(in srgb, var(--raise) 45%, transparent);
+}
+.kpi-table tbody tr:hover {
+  background: var(--raise);
+}
+.kpi-table .squad-row {
+  background: color-mix(in srgb, var(--gold) 8%, transparent);
+}
+.kpi-table .squad-row td,
+.kpi-table .squad-row th {
+  border-bottom: 1px solid color-mix(in srgb, var(--gold) 35%, transparent);
+  font-weight: 800;
+}
+.kpi-table .squad-row .nm {
+  color: var(--gold);
+}
+.vpill {
+  display: inline-block;
+  min-width: 24px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 5px;
+}
+.vpill.good {
+  background: #15301f;
   color: var(--good);
-  font-weight: 800;
 }
-.score-c.mid {
+.vpill.mid {
+  background: #3a2a12;
   color: var(--warn);
-  font-weight: 800;
 }
-.score-c.low {
+.vpill.low {
+  background: #3a1a18;
   color: var(--bad);
-  font-weight: 800;
 }
 .flag.bad {
   color: var(--bad);
@@ -962,8 +1001,8 @@ input:focus-visible {
   color: var(--good);
   font-weight: 700;
 }
-.kpi-row.flag-bad .nm::before,
-.kpi-row.flag-warn .nm::before {
+.kpi-table tr.flag-bad .nm::before,
+.kpi-table tr.flag-warn .nm::before {
   content: '';
   display: inline-block;
   width: 6px;
@@ -973,8 +1012,17 @@ input:focus-visible {
   vertical-align: middle;
   background: var(--bad);
 }
-.kpi-row.flag-warn .nm::before {
+.kpi-table tr.flag-warn .nm::before {
   background: var(--warn);
+}
+@media (min-width: 560px) {
+  .kpi-table col.c-num {
+    width: 62px;
+  }
+  .kpi-table th,
+  .kpi-table td {
+    padding: 6px 10px;
+  }
 }
 .idle-list {
   font-size: 12px;
@@ -991,6 +1039,8 @@ input:focus-visible {
   --c-net: #f59e0b;
 }
 .chart {
+  /* A wide panel would blow the drawing (and its labels) up: it stops at a readable size. */
+  max-width: 560px;
   margin-top: 10px;
   background: var(--raise);
   border-radius: 8px;
@@ -1145,4 +1195,42 @@ input:focus-visible {
 .tip-v {
   color: var(--fg);
   font-variant-numeric: tabular-nums;
+}
+
+/* ----- a call's Fathom evaluation in the day list ----- */
+.day-sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin: -4px 0 8px;
+  text-align: right;
+}
+.day-sub .vpill {
+  font-size: 10.5px;
+}
+.ev {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+}
+.ttag {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--raise);
+  color: var(--muted);
+}
+.ttag.hot {
+  background: #3a1a18;
+  color: var(--bad);
+}
+.ttag.warm {
+  background: #3a2a12;
+  color: var(--warn);
+}
+.ttag.cold {
+  background: #1d2a3a;
+  color: #8cc0ff;
 }

@@ -61,6 +61,20 @@ export function todaySummary(calls, now) {
   return out.join(' · ')
 }
 
+/** "voto medio 71 su 6 call" over the day's calls with a Fathom score; null with none. */
+export function dayScore(calls) {
+  const scored = calls.filter((c) => c.evaluation && Number.isFinite(c.evaluation.score))
+  if (!scored.length) return null
+  const avg = Math.round(scored.reduce((s, c) => s + c.evaluation.score, 0) / scored.length)
+  return { avg, n: scored.length, text: `voto medio ${avg} su ${scored.length} call` }
+}
+
+/** The temperature as Sales writes it, when it is one of the three. */
+export function tempLabel(t) {
+  const v = String(t || '').toUpperCase()
+  return v === 'CALDO' || v === 'TIEPIDO' || v === 'FREDDO' ? v : null
+}
+
 // ---------- dates in Italian ----------
 
 const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre']
@@ -336,19 +350,43 @@ export function teamView(team, today) {
   const rank = (r) => (r.flag ? FLAG_ORDER[r.flag.level] : 1.5)
   rows.sort((a, b) => rank(a) - rank(b) || (a.avg ?? 101) - (b.avg ?? 101) || a.name.localeCompare(b.name, 'it'))
   idle.sort((a, b) => a.name.localeCompare(b.name, 'it'))
-  return { rows, idle, summary: team.totals ? teamSummary(team.totals) : null }
+  return { rows, idle, squad: team.totals ? squadNumbers(team.totals) : null }
 }
 
-/** "41 fissati · 12 demo · 3 chiusure · show-up 78% · voto medio 72/100 su 34 call" */
-export function teamSummary(t) {
-  const parts = [plural(t.apptsSet, 'fissato', 'fissati'), `${t.demosHeld} demo`, plural(t.closes, 'chiusura', 'chiusure')]
-  const show = pct(t.demosHeld, t.demosHeld + t.demoNoShows)
-  if (show !== null) parts.push(`show-up demo ${show}%`)
-  const rate = closeRate(t)
-  if (rate !== null) parts.push(`chiusura ${Math.round(rate * 100)}%`)
+/**
+ * The team's row of the table, the same columns as a person's: show-up is the demos' (the whole
+ * team), and a note says how many calls the average score stands on.
+ */
+export function squadNumbers(t) {
   const avg = avgScore(t)
-  parts.push(avg === null ? 'nessuna call valutata' : `voto medio ${avg}/100 su ${t.scored} call`)
-  return parts.join(' · ')
+  return {
+    apptsSet: t.apptsSet,
+    demosHeld: t.demosHeld,
+    closes: t.closes,
+    show: pct(t.demosHeld, t.demosHeld + t.demoNoShows),
+    rate: closeRate(t),
+    avg,
+    note: avg === null ? 'nessuna call valutata' : t.scored === 1 ? 'su 1 call valutata' : `su ${t.scored} call valutate`
+  }
+}
+
+/** The table's columns: short header, what it means (the header's tooltip), and the cell text. */
+export const TEAM_COLUMNS = [
+  { key: 'apptsSet', head: 'Fiss', title: 'Appuntamenti fissati' },
+  { key: 'demosHeld', head: 'Demo', title: 'Demo fatte' },
+  { key: 'closes', head: 'Chiu', title: 'Chiusure, rinnovi compresi' },
+  { key: 'show', head: 'Show', title: 'Show-up: discovery per i setter, demo per gli altri e per la squadra' },
+  { key: 'rate', head: '%Chiu', title: 'Percentuale di chiusura: demo vinte su demo fatte' },
+  { key: 'avg', head: 'Voto', title: 'Media della valutazione Fathom delle call di vendita, su 100' }
+]
+
+/** A cell as text: percentages with %, an empty value as null (the panel shows a muted dash). */
+export function cellText(key, row) {
+  const v = row[key]
+  if (v === null || v === undefined) return null
+  if (key === 'show') return `${v}%`
+  if (key === 'rate') return `${Math.round(v * 100)}%`
+  return String(v)
 }
 
 /** The team's totals against the monthly targets set in Sales (month view). */

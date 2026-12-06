@@ -33,13 +33,14 @@ const call = (h, type, leadName, closerName, x = {}) => {
     source: 'Audit LinkedIn Aziendale 2.0',
     noShow: false,
     previousCall: null,
+    evaluation: null,
     ...x
   }
 }
 const calls = [
-  call(-5, 'DISCOVERY', 'Paolo Vinci', 'Elena Russo'),
+  call(-5, 'DISCOVERY', 'Paolo Vinci', 'Elena Russo', { evaluation: { score: 82, interesse: 'CALDO' } }),
   call(-3.5, 'DEMO', 'Sara Galli', 'Marco Ferri', { noShow: true }),
-  call(-2.25, 'DISCOVERY', 'Andrea Neri', 'Elena Russo'),
+  call(-2.25, 'DISCOVERY', 'Andrea Neri', 'Elena Russo', { evaluation: { score: 58, interesse: 'TIEPIDO' } }),
   call(-0.25, 'DEMO', 'Chiara Longo', 'Elena Russo', { previousCall: { at: now - 12 * 24 * HOUR, type: 'DISCOVERY', noShow: false } }),
   call(1.5, 'DISCOVERY', 'Davide Costa', 'Marco Ferri'),
   call(2.5, 'ONBOARDING', 'Fabio Greco', 'Elena Russo'),
@@ -139,14 +140,14 @@ const answers = {
     return auth()
   },
   'auth.logout': () => ((loggedIn = false), auth()),
-  'home.get': () => (loggedIn ? { auth: auth(), today: { day: DAY, calls, counts, total: calls.length, loadedAt: now - 2 * 60_000 }, error: null } : { auth: auth(), today: null, error: null }),
+  'home.get': () => (loggedIn ? { auth: auth(), today: { day: DAY, calls, counts, total: calls.length, evaluationsError: null, loadedAt: now - 2 * 60_000 }, error: null } : { auth: auth(), today: null, error: null }),
   // Another day: the same calls moved to it, a few less.
   'day.get': ({ day }) => {
     const shift = (Date.parse(day + 'T12:00:00Z') - Date.parse(DAY + 'T12:00:00Z'))
     const moved = calls.slice(0, 5).map((c) => ({ ...c, id: c.id + day, start: c.start + shift, end: c.end + shift, noShow: shift < 0 && c.noShow }))
     const n = { DISCOVERY: 0, DEMO: 0, ONBOARDING: 0, RENEWAL: 0 }
     for (const c of moved) n[c.type]++
-    return { day, calls: moved, counts: n, total: moved.length, loadedAt: now }
+    return { day, calls: moved, counts: n, total: moved.length, evaluationsError: null, loadedAt: now }
   },
   'team.get': (x) => team(x),
   'money.get': ({ view }) => money(view),

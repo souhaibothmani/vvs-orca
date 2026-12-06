@@ -119,7 +119,8 @@ export function toCalls(raw: unknown): Call[] {
       dealId: num(e.dealId),
       source: str(e.source),
       noShow: e.noShow === true || String(e.status ?? '').toLowerCase() === 'noshow',
-      previousCall: prevCall(e.previousCall)
+      previousCall: prevCall(e.previousCall),
+      evaluation: null
     })
   }
   return out.sort((a, b) => a.start - b.start)
@@ -131,9 +132,62 @@ export function countCalls(calls: Call[]): Counts {
   return counts
 }
 
-export function toToday(raw: unknown, day: string, now: number): Today {
-  const calls = toCalls(raw)
-  return { day, calls, counts: countCalls(calls), total: calls.length, loadedAt: now }
+export function toToday(raw: unknown, day: string, now: number, meetings: unknown = [], evaluationsError: string | null = null): Today {
+  const calls = matchEvaluations(toCalls(raw), meetings)
+  return { day, calls, counts: countCalls(calls), total: calls.length, evaluationsError, loadedAt: now }
+}
+
+/** A meeting link without its query, fragment, trailing slash and case: the same room compares equal. */
+export function roomOf(url: unknown): string | null {
+  const s = str(url)
+  if (!s) return null
+  return s.toLowerCase().replace(/[?#].*$/, '').replace(/\/+$/, '').replace(/^https?:\/\//, '')
+}
+
+/** How far a recording may start from its appointment and still be that call. */
+export const MATCH_WINDOW_MS = 90 * 60_000
+
+/**
+ * The Fathom evaluation of each call, from the meetings of the day (one list for the whole day).
+ * A scored meeting belongs to a call when it starts within 90 minutes of the call and has the
+ * call's meeting link (the room) or is linked to the call's deal (a no-show: the deal only).
+ * Pairs where both agree go first, then the nearest in time: each call takes the best meeting
+ * left, so a lead with two recordings gets the one of this call, and a meeting goes to one call
+ * only. A call with no recording, or only unscored ones, gets nothing.
+ */
+export function matchEvaluations(calls: Call[], meetings: unknown): Call[] {
+  type M = { score: number; interesse: string | null; at: number; room: string | null; dealId: number | null }
+  const list: M[] = []
+  for (const raw of arr(meetings)) {
+    const m = obj(raw)
+    const score = num(m.score)
+    const at = toMsUtc(m.scheduledStartTime)
+    if (score === null || at === null) continue
+    list.push({ score: Math.round(score), interesse: str(m.interesse)?.toUpperCase() ?? null, at, room: roomOf(m.meetingUrl), dealId: num(m.dealId) })
+  }
+  // Every (call, meeting) pair that fits, closest first: each takes the best one left.
+  const pairs: { c: number; m: number; d: number; hits: number }[] = []
+  calls.forEach((call, c) => {
+    // A no-show was not held: only its own deal can claim a recording, never a shared room.
+    const room = call.noShow ? null : roomOf(call.meetingUrl)
+    list.forEach((m, i) => {
+      const d = Math.abs(m.at - call.start)
+      // A closer often uses one room for every call: the time has to be near either way.
+      if (d > MATCH_WINDOW_MS) return
+      const hits = Number(!!room && room === m.room) + Number(call.dealId !== null && call.dealId === m.dealId)
+      if (hits) pairs.push({ c, m: i, d, hits })
+    })
+  })
+  // Link and deal both beat one of them; then the nearest in time.
+  pairs.sort((a, b) => b.hits - a.hits || a.d - b.d)
+  const out = calls.map((c) => ({ ...c, evaluation: null as Call['evaluation'] }))
+  const usedMeeting = new Set<number>()
+  for (const p of pairs) {
+    if (out[p.c].evaluation || usedMeeting.has(p.m)) continue
+    usedMeeting.add(p.m)
+    out[p.c].evaluation = { score: list[p.m].score, interesse: list[p.m].interesse }
+  }
+  return out
 }
 
 const TYPE_NAMES: Record<CallType, [string, string]> = {

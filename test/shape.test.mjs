@@ -2,7 +2,7 @@
 // Invented data only.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addDays, countCalls, htmlToText, isDay, periodOf, romeDay, scoresOf, setterNotesText, statusItem, toCalls, toCash, toLead, toMoney, toMs, toMsUtc, toTeam, toToday } from '../src/shape.ts'
+import { MATCH_WINDOW_MS, addDays, countCalls, matchEvaluations, roomOf, htmlToText, isDay, periodOf, romeDay, scoresOf, setterNotesText, statusItem, toCalls, toCash, toLead, toMoney, toMs, toMsUtc, toTeam, toToday } from '../src/shape.ts'
 
 test('date-times: with an offset as sent, without one in Italian time (winter and summer)', () => {
   assert.equal(toMs('2026-12-06T09:00:00+01:00'), Date.UTC(2026, 11, 6, 8, 0))
@@ -66,6 +66,61 @@ test('calls: INTERNAL left out, sorted, no-show from the flag or the status, pre
   assert.equal(calls[1].meetingUrl, null)
   assert.deepEqual(calls[2].previousCall, { at: Date.UTC(2026, 10, 24, 9, 0), type: 'DISCOVERY', noShow: false })
   assert.deepEqual(countCalls(calls), { DISCOVERY: 1, DEMO: 1, ONBOARDING: 0, RENEWAL: 1 })
+})
+
+const callAt = (id, hhmm, x = {}) => ({
+  id,
+  type: 'DEMO',
+  start: Date.UTC(2026, 11, 6, +hhmm.slice(0, 2) - 1, +hhmm.slice(3)),
+  end: 0,
+  time: hhmm,
+  leadName: 'Robin Vale',
+  closerName: null,
+  setterName: null,
+  calendarName: null,
+  meetingUrl: null,
+  contactId: 'k1',
+  dealId: 11,
+  source: null,
+  noShow: false,
+  previousCall: null,
+  evaluation: null,
+  ...x
+})
+// Fathom times are UTC without offset: 10:00 in Italy in December is 09:00 UTC.
+const rec = (utc, x = {}) => ({ id: 1, dealId: 11, userId: 1, score: 80, interesse: 'CALDO', meetingUrl: null, scheduledStartTime: `2026-12-06T${utc}:00`, ...x })
+
+test('evaluations on the day list: room first, else deal and time; one meeting per call', () => {
+  assert.equal(roomOf('https://Meet.example.com/abc-def/?authuser=1'), 'meet.example.com/abc-def')
+  // A call with no recording: nothing.
+  assert.deepEqual(matchEvaluations([callAt('c1', '10:00')], []).map((c) => c.evaluation), [null])
+  // The same lead recorded twice in the day (discovery at 10, demo at 15): each call gets its own.
+  const two = matchEvaluations([callAt('disco', '10:00'), callAt('demo', '15:00')], [rec('14:03', { score: 61, interesse: 'tiepido' }), rec('09:02', { score: 85 })])
+  assert.deepEqual(two.map((c) => c.evaluation), [{ score: 85, interesse: 'CALDO' }, { score: 61, interesse: 'TIEPIDO' }])
+  // Too far from the call: not this call's.
+  assert.equal(matchEvaluations([callAt('c1', '10:00')], [rec('11:45')])[0].evaluation, null)
+  assert.equal(MATCH_WINDOW_MS, 90 * 60_000)
+  // By room, with no deal on the call; another lead's deal does not count.
+  const room = matchEvaluations([callAt('c1', '10:00', { dealId: null, meetingUrl: 'https://meet.example.com/xyz' })], [rec('09:10', { dealId: 99, meetingUrl: 'https://meet.example.com/xyz?pli=1', score: 70 })])
+  assert.equal(room[0].evaluation.score, 70)
+  assert.equal(matchEvaluations([callAt('c1', '10:00')], [rec('09:00', { dealId: 99 })])[0].evaluation, null)
+  // Two calls in one shared room an hour apart, one recording: it goes to the nearest call only.
+  const shared = matchEvaluations(
+    [callAt('a', '10:00', { dealId: 1, meetingUrl: 'https://meet.example.com/r' }), callAt('b', '11:00', { dealId: 2, meetingUrl: 'https://meet.example.com/r' })],
+    [rec('10:01', { dealId: null, meetingUrl: 'https://meet.example.com/r' })]
+  )
+  assert.deepEqual(shared.map((c) => c.evaluation?.score ?? null), [null, 80])
+  // A shared room an hour and a quarter away loses to the call of the same deal.
+  const roomVsDeal = matchEvaluations(
+    [callAt('a', '10:00', { dealId: 1, meetingUrl: 'https://meet.example.com/r' }), callAt('b', '11:15', { dealId: 2, meetingUrl: null })],
+    [rec('10:15', { dealId: 2, meetingUrl: 'https://meet.example.com/r', score: 77 })]
+  )
+  assert.deepEqual(roomVsDeal.map((c) => c.evaluation?.score ?? null), [null, 77])
+  // A no-show never takes a recording by a shared room.
+  const noShow = matchEvaluations([callAt('a', '10:00', { dealId: 1, noShow: true, meetingUrl: 'https://meet.example.com/r' })], [rec('09:05', { dealId: 2, meetingUrl: 'https://meet.example.com/r' })])
+  assert.equal(noShow[0].evaluation, null)
+  // Unscored recordings are not shown.
+  assert.equal(matchEvaluations([callAt('c1', '10:00')], [rec('09:00', { score: null })])[0].evaluation, null)
 })
 
 test('the status bar: "N call oggi" and the types on hover; hidden without data', () => {

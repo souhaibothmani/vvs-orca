@@ -8,8 +8,10 @@ only reads. It never changes anything in Sales.
 - **The calls of a day** (today by default): `‹ ›` move by one day; the title is the day
   (Oggi, Ieri, Domani, else `lun 8 dic`); a click on it, or **Oggi**, comes back to today.
   Counters per type (Discovery, Demo, Onboarding, Rinnovo; internal calls are left out). One row
-  per call: time, tag (`DISCO`, `DEMO`, `ONB`, `RINN`), the lead, who runs it, and a dot: green
-  over, red no-show, gold now, empty to come. Four rows around now; the rest behind **Mostra le
+  per call: time, tag (`DISCO`, `DEMO`, `ONB`, `RINN`), the lead, who runs it, its Fathom
+  evaluation when there is one (temperature tag and score), and a dot: green over, red no-show,
+  gold now, empty to come. The header line adds the day's average score ("voto medio 71 su 6
+  call") when some calls were scored. Four rows around now; the rest behind **Mostra le
   altre N**. The chosen day is kept when you switch panels, and is today again on a new day. The
   status bar always counts today.
 - **The lead sheet**: click a row. It slides over the list (back arrow, or Esc): name, stage,
@@ -21,12 +23,14 @@ only reads. It never changes anything in Sales.
   calendar in Sales (Sales has no page per lead).
 - **Team**: **Settimana** (Monday to Sunday, Italian time) or **Mese**, with `‹ ›` for the period
   (kept across panel switches).
-  - A **Squadra** line: appointments set, demos held, closes, demo show-up, close rate and the
-    average call score of the period. In the month view, a line against the team targets set in
-    Sales.
-  - One row per person with activity: role, **Fiss.** appointments set, **Demo** held, **Chiu.**
-    closes (renewals included), **Show** show-up (discoveries for setters, demos for the others),
-    **Chiud.** close rate (demos won / demos held), **Voto** average Fathom score /100.
+  - A table (it stops at 720px in a wide panel). Columns: **Fiss** appointments set, **Demo**
+    held, **Chiu** closes (renewals included), **Show** show-up (discoveries for setters, demos
+    for the others), **%Chiu** close rate (demos won / demos held), **Voto** average Fathom
+    score /100. Hover a header for its meaning; an empty value is a dash.
+  - The first row, **Squadra**, is the whole team in the same columns (show-up of the demos),
+    with how many calls the score stands on. In the month view, a line above compares the team
+    with the targets set in Sales.
+  - Then one row per person with activity: name, role and the flag reason under it.
   - People with no activity in the period fold under **Senza attività (N)**.
 - **Soldi**: `‹ month ›` and **Totale** (all months, as the Statistiche page). Tiles, in order:
   - **Incassato nel mese**: money that came in during the month by transfer date, late
@@ -39,7 +43,7 @@ only reads. It never changes anything in Sales.
   - **Fatturato a fine mese**: every installment due in the month, paid or not (`fatturato` of
     the Contabilità page, its "Da fatturare"; it equals `incassato` + `daIncassare`). Month view
     only.
-  - **Andamento della cassa**, the last 6 months ending at the chosen month (at this month in
+  - **Andamento della cassa** (at most 560px wide in a wide panel), the last 6 months ending at the chosen month (at this month in
     Totale), as the chart of the Statistiche page: per month a green bar of what came in with
     the part still due dotted on top, acquisition cost (ads + commissions, pink), software
     (purple), netto (collected minus both, amber). Hover or focus a month for its numbers; click
@@ -51,6 +55,17 @@ only reads. It never changes anything in Sales.
 The worker reads Sales again every 5 minutes (also with the panel closed, for the status bar);
 the refresh button reads at once. A panel switch keeps the open sheet, the day, the team period,
 the month, Totale and "show all".
+
+### A call's evaluation in the day list
+
+The worker reads one Fathom list per day (the date-range endpoint, a day more on each side
+because Sales keeps those times in UTC; none for a day still to come), never one call per row.
+A scored recording belongs to a call when it starts within 90 minutes of it and has the same
+meeting link or the same deal (a no-show: the same deal only, a shared room is not enough).
+Recordings where link and deal both agree go first, then the nearest in time; each call takes
+the best recording left, so a lead recorded twice in a day gets the right one on each call, and
+a recording goes to one call only. A call without a scored recording shows nothing. If Fathom
+cannot be read the calls still show, with a note. (`matchEvaluations` in `src/shape.ts`.)
 
 ### Who is behind
 
