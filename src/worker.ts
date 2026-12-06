@@ -272,15 +272,24 @@ export default function activate(orca: OrcaWorkerApi): void {
       // Fathom keeps the start in UTC: a day more on each side, then each call is put on its Italian day.
       // The scores are extra: without them the numbers still show.
       let scoresError: string | null = null
-      const [dashboard, meetings, goals] = await Promise.all([
+      let calendarError: string | null = null
+      const [dashboard, meetings, goals, calendar, sales] = await Promise.all([
         get('/api/admin/kpi/team', range),
         get('/api/admin/fathom/meetings', { from: addDays(period.from, -1), to: addDays(period.to, 1) }).catch((error) => {
           scoresError = why(error)
           return []
         }),
-        period.kind === 'month' ? get('/api/admin/kpi/monthly-goals', range) : Promise.resolve(null)
+        period.kind === 'month' ? get('/api/admin/kpi/monthly-goals', range) : Promise.resolve(null),
+        // Who ran which discovery and demo: the calendar of the period. Extra too: without it Disco
+        // and Demo are empty, the rest still shows.
+        get('/api/admin/kpi/calendar', { from: period.from, to: period.to }).catch((error) => {
+          calendarError = why(error)
+          return null
+        }),
+        // Who is in the sales team (SALES users): without the list, the profile status alone decides.
+        get('/api/admin/users').catch(() => null)
       ])
-      const t = toTeam(dashboard, meetings, goals, period, Date.now(), scoresError)
+      const t = toTeam(dashboard, meetings, goals, period, Date.now(), scoresError, calendar, calendarError, sales)
       if (started === epoch) remember(teams, key, t)
       return t
     })

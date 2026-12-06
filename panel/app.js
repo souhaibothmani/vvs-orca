@@ -547,7 +547,8 @@ function teamSection() {
   if (team.scoresError) sec.append(h('p', { class: 'error' }, `Voti Fathom non letti: ${team.scoresError}`))
   const squad = L.squadRow(team, today)
   if (squad) sec.append(h('div', { class: 'squad' }, h('span', { class: `pill ${squad.level === 'ok' || squad.level === 'ahead' ? 'good' : squad.level}` }, squad.pill), ' ', squad.text))
-  if (v.squad || v.rows.length) sec.append(teamTable(v))
+  if (team.calendarError) sec.append(h('p', { class: 'error' }, `Calendario non letto, disco e demo svolte non disponibili: ${team.calendarError}`))
+  if (v.squad || v.rows.length) sec.append(teamTable(v, team, today))
   if (!v.rows.length) sec.append(h('p', { class: 'muted' }, 'Nessuna attività in questo periodo.'))
   if (v.idle.length) {
     sec.append(
@@ -562,25 +563,63 @@ function teamSection() {
   return sec
 }
 
-/** The team as a table: the Squadra row first, then one row per person. */
-function teamTable(v) {
-  const head = h(
-    'tr',
-    null,
-    h('th', { scope: 'col', class: 'who' }, 'Nome'),
-    L.TEAM_COLUMNS.map((c) => h('th', { scope: 'col', class: 'num', title: c.title }, c.head))
-  )
+/** The sort chosen by a click on a header (kept across panel switches); none = the most active first. */
+const teamSort = () => {
+  const k = kept('teamSort')
+  return k && (k.key === 'name' || L.TEAM_COLUMNS.some((c) => c.key === k.key)) && (k.dir === 'asc' || k.dir === 'desc') ? k : null
+}
+
+/** The team as a table: the Squadra row first and always, then one row per person. */
+function teamTable(v, team, today) {
+  const sort = teamSort()
+  const phrase = L.periodPhrase(team.period, today)
+  const wrap = h('div', { class: 'kpi-wrap' })
+  const tip = (el, text) => {
+    el.addEventListener('mouseenter', () => showTableTip(wrap, el, text))
+    el.addEventListener('mouseleave', () => hideTableTip(wrap))
+    el.addEventListener('focus', () => showTableTip(wrap, el, text))
+    el.addEventListener('blur', () => hideTableTip(wrap))
+  }
+  const headCell = (key, label, help, cls) => {
+    const on = sort?.key === key
+    const arrow = on ? (sort.dir === 'desc' ? ' ▾' : ' ▴') : ''
+    const btn = h(
+      'button',
+      {
+        class: 'sorter' + (on ? ' on' : ''),
+        'aria-label': `${help.title}: ordina`,
+        'data-key': key,
+        onclick: () => {
+          keep('teamSort', L.nextSort(sort, key))
+          render()
+          // The table was drawn again: the keyboard stays on the same header.
+          root.querySelector(`.kpi-table .sorter[data-key="${key}"]`)?.focus({ preventScroll: true })
+        }
+      },
+      label,
+      arrow ? h('span', { class: 'arrow', 'aria-hidden': 'true' }, arrow) : null
+    )
+    tip(btn, [help.title, help.help])
+    return h('th', { scope: 'col', class: cls, 'aria-sort': on ? (sort.dir === 'desc' ? 'descending' : 'ascending') : null }, btn)
+  }
+  const head = h('tr', null, headCell('name', 'Nome', L.NAME_HELP, 'who'), L.TEAM_COLUMNS.map((c) => headCell(c.key, c.head, c, 'num')))
   const body = h('tbody')
+  const cells = (row) =>
+    L.TEAM_COLUMNS.map((c) => {
+      const td = numCell(c.key, row)
+      tip(td, [L.cellPhrase(c.key, row, phrase)])
+      return td
+    })
   if (v.squad)
     body.append(
       h(
         'tr',
         { class: 'squad-row' },
         h('th', { scope: 'row', class: 'who' }, h('span', { class: 'nm' }, 'Squadra'), h('span', { class: 'role' }, v.squad.note)),
-        L.TEAM_COLUMNS.map((c) => numCell(c.key, v.squad))
+        cells({ ...v.squad, name: 'Squadra' })
       )
     )
-  for (const r of v.rows)
+  for (const r of L.sortRows(v.rows, sort))
     body.append(
       h(
         'tr',
@@ -591,12 +630,10 @@ function teamTable(v) {
           h('span', { class: 'nm', title: r.name }, r.name),
           h('span', { class: 'role' }, L.ROLE_NAME[r.role] ?? r.role, r.flag ? h('span', { class: `flag ${r.flag.level}` }, ' · ', r.flag.text) : null)
         ),
-        L.TEAM_COLUMNS.map((c) => numCell(c.key, r))
+        cells(r)
       )
     )
-  return h(
-    'div',
-    { class: 'kpi-wrap' },
+  wrap.append(
     h(
       'table',
       { class: 'kpi-table', 'aria-label': 'Numeri del team' },
@@ -605,13 +642,34 @@ function teamTable(v) {
       body
     )
   )
+  return wrap
 }
 
 function numCell(key, row) {
   const text = L.cellText(key, row)
   if (text === null) return h('td', { class: 'num empty', 'aria-label': 'nessun dato' }, '–')
-  if (key === 'avg') return h('td', { class: 'num' }, h('span', { class: `vpill ${L.teamScoreClass(row.avg)}`, title: row.scored ? `${row.scored} call valutate` : null }, text))
+  if (key === 'avg') return h('td', { class: 'num' }, h('span', { class: `vpill ${L.teamScoreClass(row.avg)}` }, text))
   return h('td', { class: 'num' }, text)
+}
+
+/** A tooltip of our own (the native one is slow and plain): under the cell, kept inside the table. */
+function showTableTip(wrap, el, lines) {
+  hideTableTip(wrap)
+  const tip = h('div', { class: 'ttip', role: 'tooltip' }, h('b', null, lines[0]), lines[1] ? h('div', null, lines[1]) : null)
+  wrap.append(tip)
+  const box = wrap.getBoundingClientRect()
+  const r = el.getBoundingClientRect()
+  const w = tip.offsetWidth
+  const left = Math.max(0, Math.min(box.width - w, r.left - box.left + r.width / 2 - w / 2))
+  tip.style.left = `${left}px`
+  tip.style.top = `${r.bottom - box.top + 4}px`
+  // No room under it in the scrolling screen (the last rows): above.
+  const view = wrap.closest('.screen')?.getBoundingClientRect() ?? { bottom: window.innerHeight }
+  if (r.bottom + tip.offsetHeight + 8 > view.bottom) tip.style.top = `${r.top - box.top - tip.offsetHeight - 4}px`
+}
+
+function hideTableTip(wrap) {
+  wrap.querySelectorAll('.ttip').forEach((t) => t.remove())
 }
 
 // ----- Soldi -----

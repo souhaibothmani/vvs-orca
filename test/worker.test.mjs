@@ -45,7 +45,7 @@ function fakeSales() {
         ]
       })
     if (u.pathname === '/api/admin/kpi/monthly-goals') return json({ month: u.searchParams.get('month'), members: [{ userId: 1, name: 'Sam Lee', salesRole: 'SETTER', goal: { apptsSet: 40 }, actual: { apptsSet: 9 } }] })
-    if (u.pathname === '/api/admin/kpi/team') return json({ totals: { won: 2, apptsSetTotal: 20 }, targets: { closes: 20, apptsSet: 140 }, members: [{ userId: 1, name: 'Sam Lee', salesRole: 'SETTER', email: 'sam@example.com', apptsSet: 9, discosHeld: 3, discoNoShows: 1 }] })
+    if (u.pathname === '/api/admin/kpi/team') return json({ totals: { won: 2, apptsSetTotal: 20 }, targets: { closes: 20, apptsSet: 140 }, members: [{ userId: 1, name: 'Sam Lee', salesRole: 'SETTER', email: 'sam@example.com', calls: 40, apptsSet: 9 }] })
     if (u.pathname === '/api/admin/fathom/meetings')
       return json([
         { id: 1, dealId: 5, userId: 1, score: 70, scheduledStartTime: u.searchParams.get('from') + 'T12:00:00', title: 'Call with Robin Vale', sintesi: 'secret summary' },
@@ -53,6 +53,7 @@ function fakeSales() {
         // The recording of call e1 (deal 11, 09:00 in Italy = 08:00 UTC), on the day asked for.
         { id: 3, dealId: 11, userId: 1, score: 84, interesse: 'caldo', scheduledStartTime: '2026-12-06T08:03:00', title: 'Call with Robin Vale', sintesi: 'secret summary' }
       ])
+    if (u.pathname === '/api/admin/users') return json([{ id: 1, email: 'sam@example.com', name: 'Sam Lee', role: 'SALES' }])
     if (u.pathname === '/api/admin/kpi/statistiche') return json({ funnel: { renewalList: [{ cliente: 'Acme' }] }, cashFlow: { months: [{ month: '2026-11', collected: 100, scheduled: 10, adsSpend: 20, commissions: 5, software: 3 }] } })
     if (u.pathname === '/api/admin/kpi/contabilita') return json({ mese: u.searchParams.get('month'), firmato: 1000, firmati: [{ cliente: 'Acme', importo: 1000, rinnovo: false }], netto: 400, costi: { quoteSoci: 100 }, cassa: { residuoOggi: 300, residuoAPagamentiFatti: 200 } })
     if (u.pathname.startsWith('/api/admin/kpi/calendar/lead/')) return json({ deal: { id: 11, leadName: 'Robin Vale', leadPhone: '+39 000', contractSent: true, transcript: 'secret transcript' }, appointments: [], ghlNotes: [] })
@@ -188,6 +189,9 @@ test('team: a week by from/to, a month with its goals; scores of sales calls onl
   // Fathom keeps UTC: a day more on each side.
   assert.deepEqual(calls.find((c) => c.path === '/api/admin/fathom/meetings').query, { from: '2026-11-29', to: '2026-12-07' })
   assert.ok(!calls.some((c) => c.path === '/api/admin/kpi/monthly-goals'))
+  // Who ran which call: the calendar of the same week, one read; and who is in the sales team.
+  assert.deepEqual(calls.filter((c) => c.path === '/api/admin/kpi/calendar').map((c) => c.query), [{ from: '2026-11-30', to: '2026-12-06' }])
+  assert.equal(calls.filter((c) => c.path === '/api/admin/users').length, 1)
   assert.equal(week.members[0].apptsSet, 9)
   assert.equal(week.members[0].goal, null)
   assert.equal(week.targets, null)
@@ -204,6 +208,13 @@ test('team: a week by from/to, a month with its goals; scores of sales calls onl
   const noScores = await o.ask('team.get', { kind: 'week', day: '2026-12-10', fresh: true })
   assert.equal(noScores.members[0].apptsSet, 9)
   assert.match(noScores.scoresError, /503/)
+  delete sales.status['/api/admin/fathom/meetings']
+  // Calendar down: the table still comes, without discoveries and demos held.
+  sales.status['/api/admin/kpi/calendar'] = 500
+  const noCal = await o.ask('team.get', { kind: 'week', day: '2026-12-17' })
+  assert.equal(noCal.members[0].apptsSet, 9)
+  assert.equal(noCal.members[0].discosRun, null)
+  assert.match(noCal.calendarError, /500/)
 })
 
 test('back on today: the timer stops reading the other day', async () => {

@@ -1,7 +1,9 @@
 # VVS for Orca
 
 VVS Sales in Orca's right sidebar, for the Sales admin. **Read-only**: the plugin logs in and then
-only reads. It never changes anything in Sales.
+only reads. It never changes anything in Sales. (One side effect, the same as the web pages: when
+you open a period more than 30 days back, Sales refreshes its own copy of that calendar from GHL
+before it answers.)
 
 ## What it shows
 
@@ -23,14 +25,31 @@ only reads. It never changes anything in Sales.
   calendar in Sales (Sales has no page per lead).
 - **Team**: **Settimana** (Monday to Sunday, Italian time) or **Mese**, with `‹ ›` for the period
   (kept across panel switches).
-  - A table. In a wide panel it stops at 720px: stretched to the full width the numbers would
-    sit far from the names, and the eye loses the row. Columns: **Fiss** appointments set, **Demo**
-    held, **Chiu** closes (renewals included), **Show** show-up (discoveries for setters, demos
-    for the others), **%Chiu** close rate (demos won / demos held), **Voto** average Fathom
-    score /100. Hover a header for its meaning; an empty value is a dash.
-  - The first row, **Squadra**, is the whole team in the same columns (show-up of the demos),
-    with how many calls the score stands on. In the month view, a line above compares the team
-    with the targets set in Sales.
+  - A table of the active sellers only: profiles ACTIVE or TRIAL (not pending, not closed) of
+    SALES users; admins and other roles never show. In a wide panel it stops at 720px: stretched
+    to the full width the numbers would sit far from the names, and the eye loses the row.
+  - Hover (or focus) a header: its full name and what it counts, from where. Hover a number: what
+    it is, in words ("Elena Russo · 5 demo svolte questa settimana"). An empty value is a dash.
+  - The most active first (the sum of the columns, then the scored calls). Click a header to sort
+    by it: high first, again low first (Nome: A to Z first); an arrow shows it; empty values
+    stay last; Squadra stays on top. The sort is kept across panel switches.
+  - The columns, the same for every role (a setter's discoveries held are 0: they book, a closer
+    runs):
+    - **Call**, chiamate setting: leads called from the platform with "Chiama" (once a day per
+      lead) plus outbound GHL calls (each attempt; there are few). Sales' team page, `calls`.
+    - **Fiss**, disco fissate: discoveries the person booked, on the day they booked them.
+      Sales' team page, `apptsSet`.
+    - **Disco**, disco svolte: discoveries the person ran that took place. From the calendar of
+      the period: assigned to the person, started 5 hours ago or more (Sales marks a no-show 4
+      hours after the start, every 30 minutes), not a no-show, not cancelled or invalid. If the
+      calendar cannot be read, Disco and Demo are empty and the panel says so.
+    - **Demo**, demo svolte: the same for demos.
+    - **Chiu**, chiusure: deals the person won in the period, renewals included. Sales' team
+      page, `won`.
+    - **Voto**: average Fathom score /100 of the person's sales calls.
+  - The first row, **Squadra**, is the sum of the rows, so it always adds up. Under it: how many
+    calls the score stands on, and the discoveries booked from the ads (no setter, in no row). People who left the team are in no row either. In the month view, a line above
+    compares the team (ads bookings included) with the targets set in Sales.
   - Then one row per person with activity: name, role and the flag reason under it.
   - People with no activity in the period fold under **Senza attività (N)**.
 - **Soldi**: `‹ month ›` and **Totale** (all months, as the Statistiche page). Tiles, in order:
@@ -71,21 +90,32 @@ cannot be read the calls still show, with a note. (`matchEvaluations` in `src/sh
 
 ### Who is behind
 
-One place: `FLAGS` and `THRESHOLDS` in `panel/logic.js`. One flag per person, the worst:
+One place: `FLAGS` and `THRESHOLDS` in `panel/logic.js`. Only the table's columns count. One
+flag per person, the worst:
 
 - **Voto basso** (red): average call score under 60, with at least 3 scored calls.
-- **Nessuna demo vinta su N** (red for a period that is over, orange while it runs: a demo of
-  this week may still be open): no demo won with at least 4 demos held.
-- **Chiude poco** (orange): close rate under half the team's, with at least 4 demos held.
 - **Voto sotto la squadra** (orange): average score 10 or more under the team's, with at least 3
   scored calls.
-- Month view, for a person with a monthly goal in Sales: pace = day of the month / days in the
-  month; ratio = done / (goal × pace); under 0.6 **Sotto ritmo**, under 0.9 **Lenta**, over 1.15
-  **Avanti**. While under 1 is expected, at worst Lenta.
+- **0 chiusure su N demo svolte** (orange; red only for a month that is over): no close with at
+  least 4 demos held. Closes count on the day they are won, so a demo at the end of a week often
+  closes the week after: a week never turns it red.
+- Setters and full stack only (a closer's calls are callbacks):
+  - **Nessuna disco fissata su N call** (red for a period that is over, orange while it runs):
+    at least 30 calls and no discovery booked.
+  - **Fissa poco** (orange): at least 30 calls and discoveries booked per call under half the
+    team's (the team's rate counts the setters and full stack with at least 30 calls).
+- Month view, for a person with a monthly goal in Sales on one of the columns (calls, booked,
+  discoveries, demos, closes): pace = day of the month / days in the month; ratio = done /
+  (goal × pace); under 0.6 **Sotto ritmo**, under 0.9 **Lenta**, over 1.15 **Avanti**. While
+  under 1 is expected, at worst Lenta. A "chiusure" goal counts new deals without renewals, as
+  Sales does. Discoveries and demos held here come from the calendar: they are not the numbers
+  of Sales' Obiettivi page, which counts deals with an outcome set.
 
-Fewer calls or demos than the minimum: no flag. Flagged people come first, then the lowest
-average score. In the month view someone with a goal stays in the table even with nothing done.
-If Fathom cannot be read, the numbers still show without the scores.
+Fewer calls, demos or scored calls than the minimum: no flag. The table keeps its order (the
+most active first, or the column chosen): the flag shows under the name, with its dot. In the
+month view someone with a goal stays in the table even with nothing done. The Squadra target
+line counts new deals too, without renewals. If Fathom cannot be read, the numbers still show
+without the scores.
 
 The score of a call is the Fathom evaluation Sales makes. A call counts for the person who
 recorded it, on its Italian day, and only when Sales linked it to a deal (a sales call): the

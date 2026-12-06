@@ -50,26 +50,26 @@ const counts = { DISCOVERY: 0, DEMO: 0, ONBOARDING: 0, RENEWAL: 0 }
 for (const c of calls) counts[c.type]++
 const DAY_MS = 86_400_000
 const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * DAY_MS).toISOString().slice(0, 10)
-const stats = (x) => ({ calls: 0, apptsSet: 0, demosHeld: 0, demoNoShows: 0, discosHeld: 0, discoNoShows: 0, closes: 0, demosWon: 0, scored: 0, scoreSum: 0, ...x })
+const stats = (x) => ({ calls: 0, apptsSet: 0, discosRun: 0, demosRun: 0, closes: 0, scored: 0, scoreSum: 0, ...x })
 const person = (userId, name, role, x) => ({ userId, name, role, goal: null, actual: null, ...stats(x) })
 const team = ({ kind, day }) => {
   const from = kind === 'month' ? day.slice(0, 8) + '01' : day
   const to = kind === 'month' ? new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7), 0)).toISOString().slice(0, 10) : addDays(day, 6)
   const k = kind === 'month' ? 4 : 1
   const members = [
-    person(1, 'Marco Ferri', 'CLOSER', { demosHeld: 4 * k, demoNoShows: 2, closes: 0, demosWon: 0, scored: 4 * k, scoreSum: 4 * k * 52 }),
-    person(2, 'Elena Russo', 'CLOSER', { demosHeld: 5 * k, demoNoShows: 1, closes: 2 * k, demosWon: 2 * k, scored: 6 * k, scoreSum: 6 * k * 81 }),
-    person(3, 'Giulia Conti', 'SETTER', { apptsSet: 9 * k, discosHeld: 6 * k, discoNoShows: 3 }),
-    person(4, 'Luca Moretti', 'SETTER', { apptsSet: 14 * k, discosHeld: 11 * k, discoNoShows: 2 }),
-    person(5, 'Nadia Ricci', 'FULL_STACK', { apptsSet: 3 * k, demosHeld: 2 * k, closes: 1 * k, demosWon: 1 * k, scored: 2 * k, scoreSum: 2 * k * 70 }),
-    person(6, 'Paolo Sala', 'FULL_STACK', { demosHeld: 4 * k, closes: 1, demosWon: 1, scored: 5 * k, scoreSum: 5 * k * 66 }),
+    person(1, 'Marco Ferri', 'CLOSER', { discosRun: 3 * k, demosRun: 4 * k, closes: 0, scored: 4 * k, scoreSum: 4 * k * 52 }),
+    person(2, 'Elena Russo', 'CLOSER', { discosRun: 6 * k, demosRun: 5 * k, closes: 2 * k, scored: 6 * k, scoreSum: 6 * k * 81 }),
+    person(3, 'Giulia Conti', 'SETTER', { calls: 120 * k, apptsSet: 2 * k }),
+    person(4, 'Luca Moretti', 'SETTER', { calls: 95 * k, apptsSet: 14 * k }),
+    person(5, 'Nadia Ricci', 'FULL_STACK', { calls: 24 * k, apptsSet: 3 * k, discosRun: 2 * k, demosRun: 2 * k, closes: 1 * k, scored: 2 * k, scoreSum: 2 * k * 70 }),
+    person(6, 'Paolo Sala', 'FULL_STACK', { calls: 8, discosRun: 4 * k, demosRun: 3 * k, closes: 1, scored: 5 * k, scoreSum: 5 * k * 66 }),
     person(7, 'Rita Bianchi', 'SETTER', {}),
     person(8, 'Tommaso Villa', 'FULL_STACK', {}),
     person(9, 'Sofia Marino', 'FULL_STACK', {})
   ]
   const totals = stats({})
   for (const m of members) for (const key of Object.keys(totals)) totals[key] += m[key]
-  return { period: { kind, from, to }, members, totals, targets: kind === 'month' ? { closes: 20, apptsSet: 140 } : null, scoresError: null, loadedAt: now - 2 * 60_000 }
+  return { period: { kind, from, to }, members, totals, autoBooked: 6 * k, targets: kind === 'month' ? { closes: 20, apptsSet: 140 } : null, scoresError: null, loadedAt: now - 2 * 60_000 }
 }
 const money = (view) =>
   view === 'totale'

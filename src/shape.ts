@@ -365,22 +365,38 @@ export function periodOf(kind: 'week' | 'month', day: string): Period {
 
 // ---------- the team ----------
 
-const GOAL_KEYS = ['calls', 'apptsSet', 'apptsShown', 'discos', 'demos', 'closes', 'revenue']
+/** The monthly goals that have a column in the table (the others are not shown or judged). */
+const GOAL_KEYS = ['calls', 'apptsSet', 'discos', 'demos', 'closes']
 
 
-function statsOf(t: Record<string, unknown>, apptsSet: number): Stats {
-  return {
-    calls: int(t.calls),
-    apptsSet,
-    demosHeld: int(t.demosHeld),
-    demoNoShows: int(t.demoNoShows),
-    discosHeld: int(t.discosHeld),
-    discoNoShows: int(t.discoNoShows),
-    closes: int(t.won),
-    demosWon: int(t.demosWon),
-    scored: 0,
-    scoreSum: 0
+/**
+ * A sales call held: started 5 hours ago or more and not a no-show. Sales marks a no-show 4 hours
+ * after the start, in a job that runs every 30 minutes: before that, a missed call looks held.
+ */
+export const HELD_AFTER_MS = 5 * 60 * 60_000
+
+/**
+ * Discoveries and demos each person ran in the period and that took place, from the calendar of
+ * the period (GET /api/admin/kpi/calendar?from&to): by the user assigned to the appointment.
+ */
+export function heldBy(calendar: unknown, period: Period, now: number): Map<number, { discos: number; demos: number }> {
+  const out = new Map<number, { discos: number; demos: number }>()
+  for (const raw of arr(obj(calendar).events)) {
+    const e = obj(raw)
+    const type = callType(e.type)
+    const start = toMs(e.startTime)
+    const who = num(e.closerId)
+    if ((type !== 'DISCOVERY' && type !== 'DEMO') || start === null || who === null) continue
+    const status = String(e.status ?? '').toLowerCase()
+    if (start > now - HELD_AFTER_MS || e.noShow === true || status === 'noshow' || status === 'invalid' || status === 'cancelled') continue
+    const day = romeDay(start)
+    if (day < period.from || day > period.to) continue
+    const h = out.get(who) ?? { discos: 0, demos: 0 }
+    if (type === 'DISCOVERY') h.discos++
+    else h.demos++
+    out.set(who, h)
   }
+  return out
 }
 
 /**
@@ -411,12 +427,32 @@ export function scoresOf(meetings: unknown, period: Period): { byUser: Map<numbe
 }
 
 /**
- * GET /api/admin/kpi/team?from&to (each person's numbers, the team's totals and targets), the
- * Fathom meetings of the period (scores), and in the month view GET /api/admin/kpi/monthly-goals
- * (goal and actual per person). Names only, no e-mail addresses.
+ * The team table. Per person:
+ *   calls     <- GET /api/admin/kpi/team members[].calls (setting calls)
+ *   apptsSet  <- members[].apptsSet (discoveries booked by the person)
+ *   discosRun, demosRun <- the calendar of the period (heldBy); null if it could not be read
+ * Only active sellers: profile ACTIVE or TRIAL, and a SALES user when GET /api/admin/users came in.
+ *   closes    <- members[].won
+ *   scored, scoreSum <- the Fathom meetings of the period (scoresOf)
+ * In the month view, GET /api/admin/kpi/monthly-goals gives each goal. The Squadra row is the sum
+ * of the rows. Names only, no e-mail addresses.
  */
-export function toTeam(team: unknown, meetings: unknown, goals: unknown | null, period: Period, now: number, scoresError: string | null = null): Team {
+export function toTeam(
+  team: unknown,
+  meetings: unknown,
+  goals: unknown | null,
+  period: Period,
+  now: number,
+  scoresError: string | null = null,
+  calendar: unknown = null,
+  calendarError: string | null = null,
+  sales: unknown = null
+): Team {
   const scores = scoresOf(meetings, period)
+  const held = heldBy(calendar, period, now)
+  // Only people of the sales team: SALES users (GET /api/admin/users) when that list came in.
+  // An empty list is no answer: it would hide everybody.
+  const salesIds = Array.isArray(sales) && sales.length ? new Set(sales.map((u) => num(obj(u).id)).filter((id): id is number => id !== null)) : null
   const goalsById = new Map<number, Record<string, unknown>>()
   for (const g of arr(obj(goals).members)) {
     const id = num(obj(g).userId)
@@ -427,41 +463,56 @@ export function toTeam(team: unknown, meetings: unknown, goals: unknown | null, 
     const t = obj(raw)
     const userId = num(t.userId)
     if (userId === null) continue
+    // Active sellers only: a profile still pending (contract not signed) or closed is not shown.
+    const status = str(t.status)?.toUpperCase()
+    if (status && status !== 'ACTIVE' && status !== 'TRIAL') continue
+    if (salesIds && !salesIds.has(userId)) continue
     const g = goalsById.get(userId)
     let goal: Member['goal'] = null
-    let actual: Member['actual'] = null
     if (g) {
       goal = {}
-      actual = {}
       for (const k of GOAL_KEYS) {
         const v = num(obj(g.goal)[k])
         goal[k] = v !== null && v > 0 ? v : null
-        actual[k] = num(obj(g.actual)[k]) ?? 0
       }
     }
     const s = scores.byUser.get(userId)
+    const h = held.get(userId)
     members.push({
       userId,
       name: str(t.name) ?? str(g?.name) ?? `#${userId}`,
       role: str(t.salesRole) ?? str(g?.salesRole) ?? '',
-      ...statsOf(t, int(t.apptsSet)),
+      calls: int(t.calls),
+      apptsSet: int(t.apptsSet),
+      discosRun: calendarError ? null : h?.discos ?? 0,
+      demosRun: calendarError ? null : h?.demos ?? 0,
+      closes: int(t.won),
       scored: s?.scored ?? 0,
       scoreSum: s?.scoreSum ?? 0,
       goal,
-      actual
+      closesNew: Math.max(0, int(t.won) - int(t.renewals))
     })
   }
-  const totals = obj(obj(team).totals)
+  const totalsRaw = obj(obj(team).totals)
   const targets = obj(obj(team).targets)
-  // The team's average over the people in the table only, so a row is compared with its own rows.
-  const scored = members.reduce((n, m) => n + m.scored, 0)
-  const scoreSum = members.reduce((n, m) => n + m.scoreSum, 0)
+  const sum = (k: keyof Stats) => members.reduce((n, m) => n + (m[k] ?? 0), 0)
+  const totals: Stats = {
+    calls: sum('calls'),
+    apptsSet: sum('apptsSet'),
+    discosRun: calendarError ? null : sum('discosRun'),
+    demosRun: calendarError ? null : sum('demosRun'),
+    closes: sum('closes'),
+    scored: sum('scored'),
+    scoreSum: sum('scoreSum')
+  }
   return {
     period,
     members,
-    totals: Object.keys(totals).length ? { ...statsOf(totals, num(totals.apptsSetTotal) ?? int(totals.apptsSet)), scored, scoreSum } : null,
+    totals: Object.keys(totalsRaw).length || members.length ? totals : null,
+    autoBooked: int(totalsRaw.apptsSetAuto),
     targets: period.kind === 'month' && Object.keys(targets).length ? { closes: num(targets.closes), apptsSet: num(targets.apptsSet) } : null,
     scoresError,
+    calendarError,
     loadedAt: now
   }
 }

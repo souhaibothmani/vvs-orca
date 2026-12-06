@@ -52,19 +52,19 @@ export type Today = {
 /** A week (Monday to Sunday) or a calendar month, as YYYY-MM-DD days in Italian time. */
 export type Period = { kind: 'week' | 'month'; from: string; to: string }
 
-/** What a person (or the whole team) did in the period. */
+/** What a person (or the whole team) did in the period: the six columns of the team table. */
 export type Stats = {
-  /** Setter calls logged in the period. */
+  /** Setting calls: leads called from the platform (once a day per lead) plus outbound GHL calls. */
   calls: number
+  /** Discoveries booked by the person (by booking day). */
   apptsSet: number
-  demosHeld: number
-  demoNoShows: number
-  discosHeld: number
-  discoNoShows: number
-  /** Deals won in the period, renewals included (as the Sales team page counts them). */
+  /** Discoveries the person ran that took place (calendar: started 5 h ago or more, not a no-show);
+   *  null when the calendar could not be read. */
+  discosRun: number | null
+  /** Demos the person ran that took place (same rule). */
+  demosRun: number | null
+  /** Deals won in the period (by the day they were won), renewals included. */
   closes: number
-  /** Demos of the period that were won: the close rate is demosWon / demosHeld. */
-  demosWon: number
   /** Fathom-scored sales calls (linked to a deal) recorded in the period, and their scores summed. */
   scored: number
   scoreSum: number
@@ -74,19 +74,25 @@ export type Member = Stats & {
   userId: number
   name: string
   role: 'SETTER' | 'CLOSER' | 'FULL_STACK' | string
-  /** Month view only: the goal for the month (a value per key, null = none) and what was done. */
+  /** Month view only: the goal for the month (a value per key, null = none). */
   goal: Record<string, number | null> | null
-  actual: Record<string, number> | null
+  /** Closes without renewals: what a "chiusure" goal in Sales counts. */
+  closesNew: number
 }
 
 export type Team = {
   period: Period
   members: Member[]
+  /** The sum of the rows (the Squadra row), so it always adds up. */
   totals: Stats | null
+  /** Discoveries booked with no setter (straight from the ads): in no row, told beside Squadra. */
+  autoBooked: number
   /** The monthly targets set in Sales (month view only). */
   targets: { closes: number | null; apptsSet: number | null } | null
   /** Why the Fathom scores could not be read (the rest still shows), else null. */
   scoresError: string | null
+  /** Why the calendar could not be read (Disco and Demo are then empty), else null. */
+  calendarError: string | null
   loadedAt: number
 }
 

@@ -2,7 +2,7 @@
 // Invented data only.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MATCH_WINDOW_MS, addDays, countCalls, matchEvaluations, roomOf, htmlToText, isDay, periodOf, romeDay, scoresOf, setterNotesText, statusItem, toCalls, toCash, toLead, toMoney, toMs, toMsUtc, toTeam, toToday } from '../src/shape.ts'
+import { MATCH_WINDOW_MS, addDays, heldBy, countCalls, matchEvaluations, roomOf, htmlToText, isDay, periodOf, romeDay, scoresOf, setterNotesText, statusItem, toCalls, toCash, toLead, toMoney, toMs, toMsUtc, toTeam, toToday } from '../src/shape.ts'
 
 test('date-times: with an offset as sent, without one in Italian time (winter and summer)', () => {
   assert.equal(toMs('2026-12-06T09:00:00+01:00'), Date.UTC(2026, 11, 6, 8, 0))
@@ -223,35 +223,82 @@ test('scores: sales calls of the period only, by who recorded them, on their Ita
   assert.deepEqual(s.byUser.get(2), { scored: 1, scoreSum: 60 })
 })
 
-test('the team: numbers per person, scores joined by user id, goals in the month view, no e-mails', () => {
+const ev = (x) => ({ id: 'e', type: 'DISCOVERY', startTime: '2026-12-02T10:00:00+01:00', endTime: '2026-12-02T10:30:00+01:00', status: 'confirmed', closerId: 1, noShow: false, ...x })
+
+test('held calls: by who ran them, only over and not no-shows, on their Italian day', () => {
+  const p = periodOf('week', '2026-12-06')
+  const now = Date.UTC(2026, 11, 6, 12, 0)
+  const held = heldBy(
+    {
+      events: [
+        ev({}),
+        ev({ type: 'DEMO' }),
+        ev({ noShow: true }),
+        ev({ status: 'noshow' }),
+        ev({ type: 'INTERNAL' }),
+        ev({ type: 'ONBOARDING' }),
+        ev({ closerId: null }),
+        ev({ closerId: 2, type: 'DEMO' }),
+        // Started 4 hours ago: Sales marks no-shows after 4 hours, every 30 minutes; not counted yet.
+        ev({ startTime: '2026-12-06T09:00:00+01:00' }),
+        // A GHL appointment marked invalid did not take place.
+        ev({ status: 'invalid' }),
+        // 00:30 on Monday in Italy is next week.
+        ev({ startTime: '2026-12-07T00:30:00+01:00' }),
+        // Sunday 23:30 in Italy, the week before.
+        ev({ startTime: '2026-11-29T23:30:00+01:00' })
+      ]
+    },
+    p,
+    now
+  )
+  assert.deepEqual(held.get(1), { discos: 1, demos: 1 })
+  assert.deepEqual(held.get(2), { discos: 0, demos: 1 })
+  assert.equal(heldBy(null, p, now).size, 0)
+})
+
+test('the team: the six columns per person from their sources, Squadra = the sum of the rows, no e-mails', () => {
   const team = {
-    totals: { apptsSet: 30, apptsSetTotal: 38, won: 4, demosWon: 3, demosHeld: 9, demoNoShows: 1, discosHeld: 5, discoNoShows: 2 },
+    totals: { calls: 999, apptsSet: 30, apptsSetTotal: 38, apptsSetAuto: 8, won: 5 },
     targets: { closes: 20, apptsSet: 140, revenue: 50000 },
     members: [
-      { userId: 1, name: 'Pat Smith', email: 'pat@example.com', salesRole: 'CLOSER', apptsSet: 0, won: 2, demosWon: 2, demosHeld: 6, demoNoShows: 1, discosHeld: 0, discoNoShows: 0 },
-      { userId: 2, name: 'Sam Lee', email: 'sam@example.com', salesRole: 'SETTER', apptsSet: 9, discosHeld: 5, discoNoShows: 2 }
+      { userId: 1, name: 'Pat Smith', email: 'pat@example.com', salesRole: 'CLOSER', status: 'ACTIVE', calls: 4, apptsSet: 0, won: 2, renewals: 1, demosHeld: 99 },
+      { userId: 2, name: 'Sam Lee', email: 'sam@example.com', salesRole: 'SETTER', status: 'TRIAL', calls: 120, apptsSet: 9, won: 0, discosHeld: 99 },
+      // A contract not signed yet: not shown.
+      { userId: 3, name: 'Jo Ray', salesRole: 'SETTER', status: 'PENDING', calls: 50 }
     ]
   }
   const meetings = [fathom({ userId: 1, score: 70 }), fathom({ userId: 1, score: 90 }), fathom({ userId: 9, score: 40 })]
-  const goals = { members: [{ userId: 1, goal: { closes: 6, revenue: 0 }, actual: { closes: 2 } }] }
-  const week = toTeam(team, meetings, null, periodOf('week', '2026-12-06'), 9)
+  const calendar = { events: [ev({}), ev({ type: 'DEMO' }), ev({ type: 'DEMO' }), ev({ closerId: 9 })] }
+  const goals = { members: [{ userId: 1, goal: { closes: 6, revenue: 1000, apptsShown: 3 }, actual: { closes: 2 } }] }
+  const p = periodOf('week', '2026-12-06')
+  const week = toTeam(team, meetings, null, p, Date.UTC(2026, 11, 6, 12), null, calendar)
   assert.ok(!JSON.stringify(week).includes('@'))
   assert.deepEqual(
-    week.members.map((m) => [m.name, m.role, m.closes, m.demosWon, m.scored, m.scoreSum, m.goal]),
+    week.members.map((m) => [m.name, m.role, m.calls, m.apptsSet, m.discosRun, m.demosRun, m.closes, m.scored, m.scoreSum]),
     [
-      ['Pat Smith', 'CLOSER', 2, 2, 2, 160, null],
-      ['Sam Lee', 'SETTER', 0, 0, 0, 0, null]
+      ['Pat Smith', 'CLOSER', 4, 0, 1, 2, 2, 2, 160],
+      ['Sam Lee', 'SETTER', 120, 9, 0, 0, 0, 0, 0]
     ]
   )
-  // The team's average is over the people in the table: someone else's call is left out.
-  assert.deepEqual([week.totals.apptsSet, week.totals.closes, week.totals.scored, week.totals.scoreSum], [38, 4, 2, 160])
-  assert.equal(week.scoresError, null)
-  assert.equal(toTeam(team, [], null, periodOf('week', '2026-12-06'), 9, 'Sales ha risposto 500.').scoresError, 'Sales ha risposto 500.')
+  // The sum of the rows, not the backend's totals (they count people no longer in the table).
+  assert.deepEqual(week.totals, { calls: 124, apptsSet: 9, discosRun: 1, demosRun: 2, closes: 2, scored: 2, scoreSum: 160 })
+  assert.equal(week.autoBooked, 8)
+  assert.equal(week.members[0].closesNew, 1)
+  // With the SALES users list: only those (an admin with a sales profile is not shown).
+  const onlySam = toTeam(team, [], null, p, Date.UTC(2026, 11, 6, 12), null, calendar, null, [{ id: 2, email: 'sam@example.com', role: 'SALES' }])
+  assert.deepEqual(onlySam.members.map((m) => m.userId), [2])
+  // An empty users list is no answer: nobody is hidden for it.
+  assert.equal(toTeam(team, [], null, p, Date.UTC(2026, 11, 6, 12), null, calendar, null, []).members.length, 2)
+  // Calendar not read: Disco and Demo unknown (a dash), the rest as usual.
+  const noCal = toTeam(team, meetings, null, p, Date.UTC(2026, 11, 6, 12), null, null, 'Sales ha risposto 500.')
+  assert.deepEqual([noCal.members[0].discosRun, noCal.members[0].demosRun, noCal.totals.discosRun, noCal.members[0].closes], [null, null, null, 2])
+  assert.equal(noCal.calendarError, 'Sales ha risposto 500.')
   assert.equal(week.targets, null)
-  const month = toTeam(team, meetings, goals, periodOf('month', '2026-12-06'), 9)
-  assert.equal(month.members[0].goal.closes, 6)
-  assert.equal(month.members[0].goal.revenue, null)
-  assert.equal(month.members[0].actual.closes, 2)
+  assert.equal(toTeam(team, [], null, p, 9, 'Sales ha risposto 500.').scoresError, 'Sales ha risposto 500.')
+  const month = toTeam(team, meetings, goals, periodOf('month', '2026-12-06'), 9, null, calendar)
+  // Only goals with a column: closes yes, revenue and apptsShown no.
+  assert.deepEqual(month.members[0].goal, { calls: null, apptsSet: null, discos: null, demos: null, closes: 6 })
   assert.equal(month.members[1].goal, null)
   assert.deepEqual(month.targets, { closes: 20, apptsSet: 140 })
 })

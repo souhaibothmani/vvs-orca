@@ -235,17 +235,24 @@ export const THRESHOLDS = { BEHIND: 0.6, SLOW: 0.9, AHEAD: 1.15 }
 export const LEVEL_NAME = { bad: 'Sotto ritmo', warn: 'Lenta', ok: 'In linea', ahead: 'Avanti' }
 
 /**
- * Who is behind, against the team (no targets needed). One flag per person, the worst:
+ * Who is behind, against the team (no targets needed), only from the table's columns. One flag per
+ * person, the worst:
  *   - average call score under LOW_SCORE, with at least MIN_SCORED scored calls: red "Voto basso".
- *   - wins none of at least MIN_DEMOS demos held: "Nessuna demo vinta su N", red once the period
- *     is over, orange while it runs (a demo of this week may still be open).
- *   - close rate under CLOSE_SHARE of the team's, with at least MIN_DEMOS demos held: orange.
  *   - average score SCORE_GAP or more under the team's, with at least MIN_SCORED scored calls:
  *     orange.
- *   - month view with a goal: the pace pill above.
- * Fewer calls or demos than the minimum: no flag, the numbers say too little.
+ *   - no close with at least MIN_DEMOS demos held: "0 chiusure su N demo svolte", orange; red only
+ *     for a month that is over (closes count on the day they are won: a demo of the last days of a
+ *     week often closes the week after).
+ *   - setters and full stack only (a closer's calls are callbacks): at least MIN_CALLS calls and
+ *     no discovery booked: "Nessuna disco fissata su N call", red once the period is over, orange
+ *     while it runs.
+ *   - setters and full stack only: at least MIN_CALLS calls and booking under BOOK_SHARE of the
+ *     team's rate (booked / calls, over the setters and full stack with at least MIN_CALLS calls):
+ *     orange "Fissa poco".
+ *   - month view with a goal on a column: the pace against it (THRESHOLDS).
+ * Fewer calls, demos or scored calls than the minimum: no flag, the numbers say too little.
  */
-export const FLAGS = { MIN_SCORED: 3, LOW_SCORE: 60, SCORE_GAP: 10, MIN_DEMOS: 4, CLOSE_SHARE: 0.5 }
+export const FLAGS = { MIN_SCORED: 3, LOW_SCORE: 60, SCORE_GAP: 10, MIN_DEMOS: 4, MIN_CALLS: 30, BOOK_SHARE: 0.5 }
 const FLAG_ORDER = { bad: 0, warn: 1, good: 2 }
 
 export function paceOf(ym, today) {
@@ -260,8 +267,11 @@ export function levelOf(actual, expected) {
   return { ratio, level }
 }
 
-const SETTER_KEYS = ['apptsSet', 'apptsShown', 'calls']
-const CLOSER_KEYS = ['closes', 'demos', 'discos', 'revenue']
+/** A monthly goal (as Sales names it) and the column that answers it. */
+// A "chiusure" goal in Sales counts new deals only: renewals are left out of its pace.
+const GOAL_COLUMN = { calls: 'calls', apptsSet: 'apptsSet', discos: 'discosRun', demos: 'demosRun', closes: 'closesNew' }
+const SETTER_KEYS = ['apptsSet', 'calls']
+const CLOSER_KEYS = ['closes', 'demos', 'discos']
 
 /** Which goals count for a role. */
 export function keysOf(role) {
@@ -270,59 +280,74 @@ export function keysOf(role) {
   return [...CLOSER_KEYS, ...SETTER_KEYS]
 }
 
-const pct = (part, all) => (all > 0 ? Math.round((part / all) * 100) : null)
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
 
 /** Average Fathom score /100, or null with no scored call. */
 export const avgScore = (s) => (s.scored > 0 ? Math.round(s.scoreSum / s.scored) : null)
-/** Demos won / demos held, or null with no demo held. */
-export const closeRate = (s) => (s.demosHeld > 0 ? s.demosWon / s.demosHeld : null)
-/**
- * Show-up %: of the discoveries a setter booked, how many happened; for closers and full stack, of
- * their demos. Null with nothing due.
- */
-export function showUpOf(m) {
-  return m.role === 'SETTER' ? pct(m.discosHeld, m.discosHeld + m.discoNoShows) : pct(m.demosHeld, m.demosHeld + m.demoNoShows)
-}
+
+const ZERO = { calls: 0, apptsSet: 0, discosRun: 0, demosRun: 0, closes: 0, scored: 0, scoreSum: 0 }
 
 export function hasActivity(s) {
-  return (s.calls ?? 0) + s.apptsSet + s.demosHeld + s.demoNoShows + s.discosHeld + s.discoNoShows + s.closes + s.scored > 0
+  return Object.keys(ZERO).some((k) => (s[k] ?? 0) > 0)
 }
 
 /** A monthly goal set in Sales for this person, on a key that counts for their role (month view only). */
 const hasGoal = (m) => !!m.goal && keysOf(m.role).some((k) => m.goal[k])
 
-const GOAL_NOUN = { closes: 'chiusure', demos: 'demo', discos: 'disco', apptsSet: 'fissati', apptsShown: 'presentati', calls: 'chiamate', revenue: '€ firmati' }
+const GOAL_NOUN = { closes: 'chiusure', demos: 'demo svolte', discos: 'disco svolte', apptsSet: 'disco fissate', calls: 'chiamate' }
 
 /** The goal a person is furthest behind on, in the month view: { level, text } or null. */
 function paceFlag(m, pace) {
-  if (!m.goal || !m.actual) return null
+  if (!m.goal) return null
   let worst = null
   for (const key of keysOf(m.role)) {
     const goal = m.goal[key]
     if (!goal) continue
-    const r = { key, goal, ...levelOf(m.actual[key] ?? 0, goal * pace) }
+    const done = m[GOAL_COLUMN[key]]
+    // No calendar: discoveries and demos are unknown, not zero.
+    if (done === null || done === undefined) continue
+    const r = { key, goal, done, ...levelOf(done, goal * pace) }
     if (!worst || r.ratio < worst.ratio) worst = r
   }
   if (!worst || worst.level === 'ok') return null
-  const text = `${LEVEL_NAME[worst.level]}: ${m.actual[worst.key] ?? 0} su ${worst.goal} ${GOAL_NOUN[worst.key]}`
+  const text = `${LEVEL_NAME[worst.level]}: ${worst.done} su ${worst.goal} ${GOAL_NOUN[worst.key]}`
   return { level: worst.level === 'ahead' ? 'good' : worst.level, text }
+}
+
+/** The team's booking rate: discoveries booked per call, over the people who called enough. */
+/** "7%", or "2,5%" under 10%. */
+const pct1 = (v) => (v * 100 < 10 ? `${(Math.round(v * 1000) / 10).toString().replace('.', ',')}%` : `${Math.round(v * 100)}%`)
+
+const SETS = (m) => m.role === 'SETTER' || m.role === 'FULL_STACK'
+
+export function bookingRate(members) {
+  let calls = 0
+  let booked = 0
+  for (const m of members)
+    if (SETS(m) && m.calls >= FLAGS.MIN_CALLS) {
+      calls += m.calls
+      booked += m.apptsSet
+    }
+  return calls > 0 ? booked / calls : null
 }
 
 /** The one flag of a person (see FLAGS), or null. */
 export function flagOf(m, team, today) {
   const flags = []
+  const over = today > team.period.to
   const avg = avgScore(m)
   const teamAvg = team.totals ? avgScore(team.totals) : null
-  const rate = closeRate(m)
-  const teamRate = team.totals ? closeRate(team.totals) : null
   if (avg !== null && m.scored >= FLAGS.MIN_SCORED) {
     if (avg < FLAGS.LOW_SCORE) flags.push({ level: 'bad', text: `Voto basso: ${avg}/100` })
     else if (teamAvg !== null && avg <= teamAvg - FLAGS.SCORE_GAP) flags.push({ level: 'warn', text: `Voto sotto la squadra: ${avg} contro ${teamAvg}` })
   }
-  if (rate !== null && m.demosHeld >= FLAGS.MIN_DEMOS) {
-    if (m.demosWon === 0) flags.push({ level: today > team.period.to ? 'bad' : 'warn', text: `Nessuna demo vinta su ${m.demosHeld}` })
-    else if (teamRate && rate < teamRate * FLAGS.CLOSE_SHARE) flags.push({ level: 'warn', text: `Chiude poco: ${Math.round(rate * 100)}% contro ${Math.round(teamRate * 100)}%` })
+  if (m.demosRun !== null && m.demosRun >= FLAGS.MIN_DEMOS && m.closes === 0)
+    flags.push({ level: over && team.period.kind === 'month' ? 'bad' : 'warn', text: `0 chiusure su ${m.demosRun} demo svolte` })
+  if (SETS(m) && m.calls >= FLAGS.MIN_CALLS) {
+    const rate = bookingRate(team.members)
+    if (m.apptsSet === 0) flags.push({ level: over ? 'bad' : 'warn', text: `Nessuna disco fissata su ${m.calls} call` })
+    else if (rate && m.apptsSet / m.calls < rate * FLAGS.BOOK_SHARE)
+      flags.push({ level: 'warn', text: `Fissa poco: ${pct1(m.apptsSet / m.calls)} delle call, squadra ${pct1(rate)}` })
   }
   if (team.period.kind === 'month') {
     const p = paceFlag(m, periodPace(team.period, today).pace)
@@ -333,8 +358,8 @@ export function flagOf(m, team, today) {
 }
 
 /**
- * The team view: people with activity in the period (flagged first, then by average score from
- * the lowest), and the ones without, folded.
+ * The team view: people with activity in the period, the most active first (the sum of the
+ * columns, then the scored calls), and the ones without, folded. sortRows orders them otherwise.
  */
 export function teamView(team, today) {
   const rows = []
@@ -345,48 +370,95 @@ export function teamView(team, today) {
       idle.push({ userId: m.userId, name: m.name, role: m.role })
       continue
     }
-    rows.push({ ...m, avg: avgScore(m), rate: closeRate(m), show: showUpOf(m), flag: flagOf(m, team, today) })
+    rows.push({ ...m, avg: avgScore(m), flag: flagOf(m, team, today) })
   }
-  const rank = (r) => (r.flag ? FLAG_ORDER[r.flag.level] : 1.5)
-  rows.sort((a, b) => rank(a) - rank(b) || (a.avg ?? 101) - (b.avg ?? 101) || a.name.localeCompare(b.name, 'it'))
+  rows.sort(byActivity)
   idle.sort((a, b) => a.name.localeCompare(b.name, 'it'))
-  return { rows, idle, squad: team.totals ? squadNumbers(team.totals) : null }
+  return { rows, idle, squad: team.totals ? squadNumbers(team.totals, team.autoBooked ?? 0) : null }
 }
 
 /**
- * The team's row of the table, the same columns as a person's: show-up is the demos' (the whole
- * team), and a note says how many calls the average score stands on.
+ * The Squadra row: the sum of the rows in the same columns, with how many calls the score stands
+ * on, and the discoveries booked straight from the ads (in no row).
  */
-export function squadNumbers(t) {
+export function squadNumbers(t, autoBooked = 0) {
   const avg = avgScore(t)
-  return {
-    apptsSet: t.apptsSet,
-    demosHeld: t.demosHeld,
-    closes: t.closes,
-    show: pct(t.demosHeld, t.demosHeld + t.demoNoShows),
-    rate: closeRate(t),
-    avg,
-    note: avg === null ? 'nessuna call valutata' : t.scored === 1 ? 'su 1 call valutata' : `su ${t.scored} call valutate`
-  }
+  const notes = [avg === null ? 'nessuna call valutata' : t.scored === 1 ? '1 call valutata' : `${t.scored} call valutate`]
+  if (autoBooked > 0) notes.push(autoBooked === 1 ? '1 fissata dagli annunci' : `${autoBooked} fissate dagli annunci`)
+  return { ...t, avg, note: notes.join(' · ') }
 }
 
-/** The table's columns: short header, what it means (the header's tooltip), and the cell text. */
+/** The table's columns: short header, full name and one sentence of what is counted and from where. */
 export const TEAM_COLUMNS = [
-  { key: 'apptsSet', head: 'Fiss', title: 'Appuntamenti fissati' },
-  { key: 'demosHeld', head: 'Demo', title: 'Demo fatte' },
-  { key: 'closes', head: 'Chiu', title: 'Chiusure, rinnovi compresi' },
-  { key: 'show', head: 'Show', title: 'Show-up: discovery per i setter, demo per gli altri e per la squadra' },
-  { key: 'rate', head: '%Chiu', title: 'Percentuale di chiusura: demo vinte su demo fatte' },
-  { key: 'avg', head: 'Voto', title: 'Media della valutazione Fathom delle call di vendita, su 100' }
+  { key: 'calls', head: 'Call', title: 'Chiamate setting', help: 'Lead chiamati dalla piattaforma con Chiama (uno al giorno per lead), più le chiamate in uscita da GHL.' },
+  { key: 'apptsSet', head: 'Fiss', title: 'Disco fissate', help: 'Discovery prenotate dalla persona, contate nel giorno in cui le ha prenotate.' },
+  { key: 'discosRun', head: 'Disco', title: 'Disco svolte', help: 'Discovery che si sono tenute nel periodo (non buche), per chi le ha condotte, dal calendario di Sales.' },
+  { key: 'demosRun', head: 'Demo', title: 'Demo svolte', help: 'Demo che si sono tenute nel periodo (non buche), per chi le ha condotte, dal calendario di Sales.' },
+  { key: 'closes', head: 'Chiu', title: 'Chiusure', help: 'Trattative vinte nel periodo, contate nel giorno della firma, rinnovi compresi.' },
+  { key: 'avg', head: 'Voto', title: 'Voto medio', help: 'Media delle valutazioni Fathom delle call di vendita registrate dalla persona, su 100.' }
 ]
 
-/** A cell as text: percentages with %, an empty value as null (the panel shows a muted dash). */
+/** The help of the name column (it sorts by name). */
+export const NAME_HELP = { title: 'Nome', help: 'Venditori attivi del team. Senza attività nel periodo: in fondo, piegati.' }
+
+/** "questa settimana", "questo mese", "nella settimana dal 23 al 29 nov", "a novembre 2026". */
+export function periodPhrase(period, today) {
+  const now = today >= period.from && today <= period.to
+  if (period.kind === 'week') return now ? 'questa settimana' : `nella settimana ${periodLabel(period)}`
+  const month = monthLabel(period.from.slice(0, 7))
+  // "ad aprile", "a dicembre".
+  return now ? 'questo mese' : `${/^[aeiou]/.test(month) ? 'ad' : 'a'} ${month}`
+}
+
+const CELL_NOUN = {
+  calls: ['chiamata setting', 'chiamate setting'],
+  apptsSet: ['disco fissata', 'disco fissate'],
+  discosRun: ['disco svolta', 'disco svolte'],
+  demosRun: ['demo svolta', 'demo svolte'],
+  closes: ['chiusura', 'chiusure']
+}
+
+/** What a number cell says, in words: "Elena Russo · 5 demo svolte questa settimana". */
+export function cellPhrase(key, row, phrase) {
+  const who = row.name
+  if (key === 'avg') return row.avg === null ? `${who} · nessuna call valutata ${phrase}` : `${who} · voto medio ${row.avg} su ${row.scored === 1 ? '1 call' : `${row.scored} call`} ${phrase}`
+  const v = row[key]
+  if (v === null || v === undefined) return `${who} · ${CELL_NOUN[key][1]}: dato non disponibile`
+  return `${who} · ${plural(v, ...CELL_NOUN[key])} ${phrase}`
+}
+
+const activity = (r) => ['calls', 'apptsSet', 'discosRun', 'demosRun', 'closes'].reduce((n, k) => n + (r[k] ?? 0), 0)
+const byActivity = (a, b) => activity(b) - activity(a) || b.scored - a.scored || a.name.localeCompare(b.name, 'it')
+
+/**
+ * The rows in a chosen order: { key, dir } with key 'name' or a column key, dir 'desc' or 'asc'.
+ * An empty value (a dash) always goes last; ties keep the most active first. Null sort: activity.
+ */
+export function sortRows(rows, sort) {
+  const out = [...rows]
+  if (!sort || !sort.key) return out.sort(byActivity)
+  const sign = sort.dir === 'asc' ? 1 : -1
+  if (sort.key === 'name') return out.sort((a, b) => sign * a.name.localeCompare(b.name, 'it'))
+  return out.sort((a, b) => {
+    const x = a[sort.key]
+    const y = b[sort.key]
+    if (x === null || x === undefined) return y === null || y === undefined ? byActivity(a, b) : 1
+    if (y === null || y === undefined) return -1
+    return sign * (x - y) || byActivity(a, b)
+  })
+}
+
+/** The next sort after a click on a header: numbers start high, names start at A; the same header turns it round. */
+export function nextSort(sort, key) {
+  const first = key === 'name' ? 'asc' : 'desc'
+  if (!sort || sort.key !== key) return { key, dir: first }
+  return { key, dir: sort.dir === 'desc' ? 'asc' : 'desc' }
+}
+
+/** A cell as text; an empty value as null (the panel shows a muted dash). */
 export function cellText(key, row) {
   const v = row[key]
-  if (v === null || v === undefined) return null
-  if (key === 'show') return `${v}%`
-  if (key === 'rate') return `${Math.round(v * 100)}%`
-  return String(v)
+  return v === null || v === undefined ? null : String(v)
 }
 
 /** The team's totals against the monthly targets set in Sales (month view). */
@@ -396,11 +468,12 @@ export function squadRow(team, today) {
   let worst = null
   const parts = []
   for (const [key, done, goal] of [
-    ['closes', team.totals.closes, team.targets.closes],
-    ['apptsSet', team.totals.apptsSet, team.targets.apptsSet]
+    // As each person's goal: new deals only, renewals left out.
+    ['closes', team.members.reduce((n, m) => n + (m.closesNew ?? m.closes), 0), team.targets.closes],
+    ['apptsSet', team.totals.apptsSet + (team.autoBooked ?? 0), team.targets.apptsSet]
   ]) {
     if (!goal) continue
-    parts.push(`${done} su ${goal} ${GOAL_NOUN[key]}`)
+    parts.push(`${done} su ${goal} ${key === 'apptsSet' ? 'fissate' : GOAL_NOUN[key]}`)
     const r = levelOf(done, goal * pace)
     if (!worst || r.ratio < worst.ratio) worst = r
   }
